@@ -459,7 +459,7 @@ export class RequisitionsService {
     return mds.map((m) => m.employeeNumber)
   }
 
-  private async notifyHr(r: { id: string; position: { title: string }; department: { name: string }; requestedBy: { firstName: string; lastName: string } }, actorId: string) {
+  private async notifyHrInner(r: { id: string; position: { title: string }; department: { name: string }; requestedBy: { firstName: string; lastName: string } }, actorId: string) {
     const hr = (await this.hrAdminIds()).filter((id) => id !== actorId)
     await this.notify(
       hr,
@@ -470,7 +470,7 @@ export class RequisitionsService {
     )
   }
 
-  private async notifyMd(r: { id: string; position: { title: string }; department: { name: string } }) {
+  private async notifyMdInner(r: { id: string; position: { title: string }; department: { name: string } }) {
     await this.notify(
       await this.mdIds(),
       "Requisition awaiting your approval",
@@ -480,14 +480,31 @@ export class RequisitionsService {
     )
   }
 
-  private async notifyRequester(r: { id: string; requestedById: string }, title: string, message: string) {
+  private async notifyRequesterInner(r: { id: string; requestedById: string }, title: string, message: string) {
     await this.notify([r.requestedById], title, message, `/staff/department-dashboard/requisitions`, "REQUISITION_DECISION")
   }
 
   /** MD decision → the requester (HoD) and the HR owner. */
-  private async notifyDecision(r: { id: string; requestedById: string; recruiterId: string }, message: string, title: string) {
+  private async notifyDecisionInner(r: { id: string; requestedById: string; recruiterId: string }, message: string, title: string) {
     await this.notify([r.requestedById], title, message, `/staff/department-dashboard/requisitions`, "REQUISITION_DECISION")
     await this.notify([r.recruiterId], title, message, `/admin/recruitment/requisitions/${r.id}`, "REQUISITION_DECISION")
+  }
+
+  /** Fire-and-forget wrappers: notifications must never slow the request. */
+  private bg(p: Promise<unknown>) {
+    void p.catch(() => undefined)
+  }
+  private notifyHr(...a: Parameters<RequisitionsService["notifyHrInner"]>) {
+    this.bg(this.notifyHrInner(...a))
+  }
+  private notifyMd(...a: Parameters<RequisitionsService["notifyMdInner"]>) {
+    this.bg(this.notifyMdInner(...a))
+  }
+  private notifyRequester(...a: Parameters<RequisitionsService["notifyRequesterInner"]>) {
+    this.bg(this.notifyRequesterInner(...a))
+  }
+  private notifyDecision(...a: Parameters<RequisitionsService["notifyDecisionInner"]>) {
+    this.bg(this.notifyDecisionInner(...a))
   }
 
   private async assertIsHr(actingEmployeeId: string) {

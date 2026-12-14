@@ -64,106 +64,88 @@ export class EmailService {
     })
   }
 
+  private templateCache = new Map<string, { at: number; value: EmailTemplate | null }>()
+  private adminCache: { at: number; value: { employeeNumber: string; email: string }[] } | null = null
+
+  private async getTemplate(key: string): Promise<EmailTemplate | null> {
+    const hit = this.templateCache.get(key)
+    if (hit && Date.now() - hit.at < 60_000) return hit.value
+    const value = await this.prisma.emailTemplate.findUnique({ where: { key } })
+    this.templateCache.set(key, { at: Date.now(), value })
+    return value
+  }
+
+  private async getAdmins() {
+    if (this.adminCache && Date.now() - this.adminCache.at < 30_000) return this.adminCache.value
+    const value = await this.prisma.employee.findMany({
+      where: { isAdmin: true, isActive: true },
+      select: { employeeNumber: true, email: true },
+    })
+    this.adminCache = { at: Date.now(), value }
+    return value
+  }
+
+  /** Without a transaction the work runs in the background so the caller's
+   *  request returns immediately; inside a transaction it is awaited (the
+   *  rows must belong to that tx) but uses cached reads and one batched insert. */
   async enqueue(params: EnqueueEmailParams, tx?: Prisma.TransactionClient) {
+    if (tx) return this.doEnqueue(params, tx)
+    void this.doEnqueue(params).catch((err) =>
+      this.logger.warn(`Email enqueue failed for "${params.templateKey}": ${err instanceof Error ? err.message : err}`)
+    )
+    return null
+  }
+
+  private async doEnqueue(params: EnqueueEmailParams, tx?: Prisma.TransactionClient) {
     const client: PrismaClient | Prisma.TransactionClient = tx ?? this.prisma
 
-    const template = await client.emailTemplate.findUnique({ where: { key: params.templateKey } })
+    const template = await this.getTemplate(params.templateKey)
     if (!template) {
-      // A missing/renamed template should never break the real business
-      // action that triggered it (e.g. approving leave) — log and move on.
       this.logger.warn(`No email template registered for key "${params.templateKey}" — skipping.`)
       return null
     }
-    if (!template.isActive) {
-      return null
-    }
+    if (!template.isActive) return null
 
-    // Caller-supplied variables win over the global defaults on a name
-    // collision — see buildGlobalVariables()'s doc comment.
     const variables = { ...buildGlobalVariables(), ...params.variables }
     const subject = this.render(template.subject, variables)
     const bodyHtml = this.render(template.bodyHtml, variables)
 
-    const primary = await this.enqueueForRecipient(
-      client,
-      template,
-      params,
-      params.recipientEmail,
-      params.recipientEmployeeId,
-      subject,
-      bodyHtml,
-      variables
-    )
+    // Primary recipient + every other active HR admin (see git history for
+    // rationale); each recipient's own preferences still gate their copy.
+    const admins = (await this.getAdmins()).filter((a) => a.employeeNumber !== params.recipientEmployeeId)
+    const recipients: { email: string; employeeId?: string }[] = [
+      { email: params.recipientEmail, employeeId: params.recipientEmployeeId },
+      ...admins.map((a) => ({ email: a.email, employeeId: a.employeeNumber })),
+    ]
 
-    // HR runs the admin portal, and every HR Administrator is expected to
-    // stay on top of everything happening bank-wide — so every email this
-    // method sends also gets copied to every active HR Administrator
-    // (Employee.isAdmin), not just the emails a module already addressed to
-    // HR directly. Mirrors NotificationsService.create()'s identical
-    // fan-out for in-app notifications — see that method's doc comment.
-    // Each admin's own NotificationPreference still gates their copy
-    // independently (via enqueueForRecipient's isAllowed check below), so
-    // an admin who has muted a category (e.g. learningEmails) doesn't get
-    // flooded by it just because this fan-out exists. Skips the primary
-    // recipient if they're themselves an admin, so they don't get the same
-    // email twice.
-    const admins = await client.employee.findMany({
-      where: {
-        isAdmin: true,
-        isActive: true,
-        ...(params.recipientEmployeeId ? { employeeNumber: { not: params.recipientEmployeeId } } : {}),
-      },
-      select: { employeeNumber: true, email: true },
-    })
-    for (const admin of admins) {
-      await this.enqueueForRecipient(client, template, params, admin.email, admin.employeeNumber, subject, bodyHtml, variables)
+    let blocked = new Set<string>()
+    if (!template.isMandatory) {
+      const ids = recipients.map((r) => r.employeeId).filter((x): x is string => !!x)
+      if (ids.length) {
+        const prefs = await client.notificationPreference.findMany({ where: { employeeId: { in: ids } } })
+        const field = CATEGORY_TO_PREFERENCE_FIELD[template.category]
+        blocked = new Set(
+          prefs.filter((p) => !p.emailEnabled || (field ? p[field] === false : false)).map((p) => p.employeeId)
+        )
+      }
     }
 
-    return primary
-  }
-
-  /** Renders + writes one PENDING EmailLog row for one recipient — shared by
-   *  enqueue()'s primary recipient and its HR-admin fan-out above, so both
-   *  paths apply the exact same mandatory/preference gating instead of the
-   *  admin copies silently bypassing it. */
-  private async enqueueForRecipient(
-    client: PrismaClient | Prisma.TransactionClient,
-    template: EmailTemplate,
-    params: EnqueueEmailParams,
-    recipientEmail: string,
-    recipientEmployeeId: string | undefined,
-    subject: string,
-    bodyHtml: string,
-    variables: EnqueueEmailParams["variables"]
-  ) {
-    if (!template.isMandatory && recipientEmployeeId) {
-      const allowed = await this.isAllowed(client, recipientEmployeeId, template.category)
-      if (!allowed) return null
-    }
-
-    return client.emailLog.create({
-      data: {
+    const data = recipients
+      .filter((r) => !(r.employeeId && blocked.has(r.employeeId)))
+      .map((r) => ({
         templateKey: params.templateKey,
-        recipientEmail,
-        recipientEmployeeId,
+        recipientEmail: r.email,
+        recipientEmployeeId: r.employeeId,
         subject,
         bodyHtml,
         variables: variables as Prisma.InputJsonValue,
         relatedModule: params.relatedModule,
         relatedEntityId: params.relatedEntityId,
-        status: "PENDING",
+        status: "PENDING" as const,
         nextAttemptAt: new Date(),
-      },
-    })
-  }
-
-  private async isAllowed(client: PrismaClient | Prisma.TransactionClient, employeeId: string, category: string): Promise<boolean> {
-    const preference = await client.notificationPreference.findUnique({ where: { employeeId } })
-    if (!preference) return true // no row yet — defaults are all-enabled
-    if (!preference.emailEnabled) return false
-
-    const field = CATEGORY_TO_PREFERENCE_FIELD[category]
-    if (!field) return true
-    return preference[field] !== false
+      }))
+    if (!data.length) return null
+    await client.emailLog.createMany({ data })
+    return data.length
   }
 }

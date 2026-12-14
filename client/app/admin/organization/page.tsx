@@ -4,7 +4,7 @@ import { fetchOrgChart } from "@/lib/org-chart"
 
 const LEGEND = [
   { swatch: "bg-[#0d2c4d] border border-white/20", label: "Standard position" },
-  { swatch: "bg-[#0d2c4d] border border-[#B8860B]/60", label: "Executive position" },
+  { swatch: "bg-[#0d2c4d] border border-[#02A9DA]/60", label: "Executive position" },
   { swatch: "bg-[#0d2c4d] border border-destructive/60", label: "Vacant" },
 ]
 

@@ -90,7 +90,7 @@ export function NodeCard({ node, compact = false }: { node: OrgChartNodeData; co
         isVacant
           ? "border-destructive/60"
           : isExecutive
-            ? "border-[#B8860B]/60"
+            ? "border-[#02A9DA]/60"
             : "border-white/12"
       )}
     >
@@ -117,7 +117,7 @@ export function NodeCard({ node, compact = false }: { node: OrgChartNodeData; co
 
       {primaryEmployee ? (
         <div className={cn("flex items-center gap-1.5", compact ? "mt-1" : "mt-1.5")}>
-          <User className={cn("shrink-0 text-[#B8860B]", compact ? "size-3" : "size-3.5")} />
+          <User className={cn("shrink-0 text-[#02A9DA]", compact ? "size-3" : "size-3.5")} />
           <span className={cn("truncate text-blue-100", compact ? "text-[10px]" : "text-[11px]")}>
             {fullName(primaryEmployee)}
             {extraCount > 0 ? ` +${extraCount} more` : ""}
@@ -133,7 +133,7 @@ export function NodeCard({ node, compact = false }: { node: OrgChartNodeData; co
 
       <div className={cn("flex flex-wrap items-center gap-1", compact ? "mt-1.5" : "mt-2")}>
         {node.level.code ? (
-          <span className="rounded bg-[#B8860B]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#e0b84a]">
+          <span className="rounded bg-[#02A9DA]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#7fdcff]">
             {node.level.code}
           </span>
         ) : null}

@@ -2,6 +2,7 @@
 
 import { useActionState } from "react"
 
+import { NexaLogo } from "@/components/brand/nexa-logo"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -33,12 +34,9 @@ export function ChangePasswordForm({ name }: { name: string }) {
     >
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <div className="mb-1 flex items-center gap-2">
-            <div className="flex size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">
-              NP
+          <div className="mb-3">
+              <NexaLogo variant="wordmark" className="h-12" />
             </div>
-            <span className="text-sm font-semibold text-foreground">NCBA Rwanda PeopleSuite</span>
-          </div>
           <CardTitle className="text-xl">Welcome, {name.split(" ")[0]}</CardTitle>
           <CardDescription>
             For security, set a new password and accept the Terms of Use before continuing.
@@ -91,7 +89,7 @@ export function ChangePasswordForm({ name }: { name: string }) {
                 required
               />
               <Label htmlFor="termsAccepted" className="text-sm font-normal text-muted-foreground">
-                I accept the NCBA Rwanda PeopleSuite Terms of Use and acknowledge my responsibility to
+                I accept the NEXA by NCBA Terms of Use and acknowledge my responsibility to
                 keep my credentials confidential.
               </Label>
             </div>

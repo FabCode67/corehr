@@ -1,5 +1,6 @@
 "use client"
 
+import { useRouter } from "next/navigation"
 import { useState, useTransition } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -13,6 +14,7 @@ export function ReviewActions({
   onReview: (decision: "VERIFIED" | "REJECTED", actingEmployeeId: string, comment: string | undefined) => Promise<void>
 }) {
   const [comment, setComment] = useState("")
+  const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
@@ -21,6 +23,7 @@ export function ReviewActions({
     startTransition(async () => {
       try {
         await onReview(decision, actingEmployeeId, comment || undefined)
+        router.refresh()
       } catch {
         setError("Failed to submit this decision.")
       }

@@ -9,6 +9,7 @@ import { CertificationsSection } from "./certifications-section"
 import { EducationSection } from "./education-section"
 import { ExperienceSection } from "./experience-section"
 import { SkillsSection } from "./skills-section"
+import { ProfileTabs } from "@/components/portal/profile-tabs"
 
 export default async function ProfessionalProfilePage() {
   const session = await getSession()
@@ -25,6 +26,8 @@ export default async function ProfessionalProfilePage() {
           records you add are reviewed by HR before they&apos;re marked verified.
         </p>
       </div>
+
+      <ProfileTabs />
 
       {!result.ok ? (
         <Card className="border-dashed border-destructive/40">

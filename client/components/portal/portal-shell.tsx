@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { ChevronDown, type LucideIcon } from "lucide-react"
 import { useState } from "react"
 
+import { NexaLogo } from "@/components/brand/nexa-logo"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { cn } from "@/lib/utils"
@@ -88,9 +89,9 @@ export function PortalShell({
       />
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
         <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-5">
-          <img src="/ncba-mark.svg" alt="NCBA" className="size-8 shrink-0" />
+          <NexaLogo variant="mark" className="h-9 shrink-0" />
           <div className="min-w-0 leading-tight">
-            <p className="truncate text-sm font-semibold">PeopleSuite</p>
+            <p className="truncate text-base font-bold tracking-wide">NEXA</p>
             <p className="truncate text-xs text-muted-foreground">{portalLabel}</p>
           </div>
         </div>
@@ -148,13 +149,19 @@ export function PortalShell({
               )
             }
 
-            const inGroup = pathname === item.href || pathname.startsWith(item.href + "/")
+            const inGroup =
+              pathname === item.href ||
+              pathname.startsWith(item.href + "/") ||
+              item.children.some((c) => pathname === c.href || pathname.startsWith(c.href + "/"))
             const open = toggled[item.href] ?? inGroup
+            // When the landing page is also listed as a child, only the child highlights.
+            const landingIsChild = item.children.some((c) => c.href === item.href)
+            const headerActive = item.href === activeHref && !landingIsChild
 
             return (
               <div key={item.href}>
                 <div className="flex items-center">
-                  <Link href={item.href} className={cn(linkClass(item.href === activeHref), "flex-1")}>
+                  <Link href={item.href} className={cn(linkClass(headerActive || (inGroup && !activeHref)), "flex-1")}>
                     <Icon className="size-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </Link>

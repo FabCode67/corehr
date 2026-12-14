@@ -71,6 +71,8 @@ export class AuthService {
       throw new UnauthorizedException("Your temporary password has expired. Please contact HR to have your account reset.")
     }
 
+    const portalRoles = await this.prisma.employeeRole.findMany({ where: { employeeNumber: employee.employeeNumber }, select: { role: true } })
+
     const claims: SessionClaims = {
       id: employee.employeeNumber,
       employeeId: employee.employeeNumber,
@@ -83,6 +85,7 @@ export class AuthService {
       mustChangePassword: employee.mustChangePassword,
       isDirector: employee.position?.level?.code === "E1",
       isDeputyDirector: employee.position?.level?.name?.trim().toLowerCase() === "deputy director",
+      roles: portalRoles.map((r) => r.role),
     }
     const accessToken = this.jwtService.sign(claims)
 
@@ -147,10 +150,10 @@ export class AuthService {
     try {
       await this.mailer.send({
         to: employee.email,
-        subject: "Reset your NCBA Rwanda PeopleSuite password",
+        subject: "Reset your NEXA by NCBA password",
         html: `<p>Hello ${firstName},</p>
-<p>We received a request to reset your PeopleSuite password. Use the button below within ${RESET_TOKEN_MINUTES} minutes:</p>
-<p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#b8860b;color:#fff;text-decoration:none;border-radius:6px">Reset password</a></p>
+<p>We received a request to reset your NEXA password. Use the button below within ${RESET_TOKEN_MINUTES} minutes:</p>
+<p><a href="${link}" style="display:inline-block;padding:10px 18px;background:#00295d;color:#fff;text-decoration:none;border-radius:6px">Reset password</a></p>
 <p>Or paste this link into your browser:<br>${link}</p>
 <p>If you didn't ask for this, you can ignore this email — your password stays the same.</p>`,
       })

@@ -1,4 +1,4 @@
-// NCBA Rwanda PeopleSuite — Organizational Structure schema
+// NEXA by NCBA — Organizational Structure schema
 //
 // Hierarchy: Function -> Department -> Unit (optional) -> Position -> Employee
 //
@@ -774,6 +774,7 @@ model Employee {
   @@index([isActive])
   @@map("employees")
   passwordResetTokens PasswordResetToken[]
+  portalRoles EmployeeRole[] @relation("EmployeeRoles")
 }
 
 /// Step 4 (Family Information): unlimited children per employee, added
@@ -3585,7 +3586,7 @@ model FormAuditLog {
 //
 // Covers disciplinary cases, investigations, sanctions, employee grievances,
 // and appeals — HR's confidential system of record for employee conduct
-// matters, per the NCBA Rwanda PeopleSuite spec. Simplification/design
+// matters, per the NEXA by NCBA spec. Simplification/design
 // decisions made explicit here (mirroring the Forms Management section's
 // style above), several confirmed directly with the user before this module
 // was built:
@@ -4461,4 +4462,87 @@ model PasswordResetToken {
 
   @@index([employeeNumber])
   @@map("password_reset_tokens")
+}
+
+
+// --- Portal roles: Profile Manager, Compliance Manager, Risk Manager -------
+
+enum PortalRole {
+  PROFILE_MANAGER
+  COMPLIANCE_MANAGER
+  RISK_MANAGER
+}
+
+enum RoleChangeAction {
+  GRANTED
+  REVOKED
+}
+
+/// An extra responsibility given to an employee on top of their normal
+/// access. Assigned by the Profile Manager (or an HR admin) from the
+/// staff portal — never derived from position.
+model EmployeeRole {
+  id             String     @id @default(cuid())
+  employeeNumber String
+  employee       Employee   @relation("EmployeeRoles", fields: [employeeNumber], references: [employeeNumber], onDelete: Cascade)
+  role           PortalRole
+  grantedById    String
+  createdAt      DateTime   @default(now())
+
+  @@unique([employeeNumber, role])
+  @@index([role])
+  @@map("employee_roles")
+}
+
+/// Append-only history of every grant/revoke.
+model RoleChangeLog {
+  id             String           @id @default(cuid())
+  employeeNumber String
+  role           PortalRole
+  action         RoleChangeAction
+  performedById  String
+  createdAt      DateTime         @default(now())
+
+  @@index([employeeNumber])
+  @@index([createdAt])
+  @@map("role_change_logs")
+}
+
+enum RiskCategory {
+  ATTRITION
+  VACANCY
+  CONDUCT
+  COMPLIANCE
+  SKILLS
+  SUCCESSION
+  OTHER
+}
+
+enum RiskStatus {
+  OPEN
+  MITIGATING
+  ACCEPTED
+  CLOSED
+}
+
+/// The Risk Manager's register of logged HR risks. rating = likelihood x impact (1-25).
+model RiskRegisterEntry {
+  id           String       @id @default(cuid())
+  title        String
+  description  String?
+  category     RiskCategory @default(OTHER)
+  departmentId String?
+  likelihood   Int
+  impact       Int
+  ownerId      String?
+  mitigation   String?
+  status       RiskStatus   @default(OPEN)
+  dueDate      DateTime?
+  createdById  String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([status])
+  @@index([departmentId])
+  @@map("risk_register_entries")
 }

@@ -53,9 +53,13 @@ export class ProfileService {
     if (!employee) throw new NotFoundException(`Employee ${employeeId} not found`)
 
     const viewer = viewerEmployeeId
-      ? await this.prisma.employee.findUnique({ where: { employeeNumber: viewerEmployeeId }, select: { isAdmin: true } })
+      ? await this.prisma.employee.findUnique({ where: { employeeNumber: viewerEmployeeId }, select: { isAdmin: true, portalRoles: { select: { role: true } } } })
       : null
-    const isOwnerOrAdmin = viewerEmployeeId === employeeId || Boolean(viewer?.isAdmin)
+    // HR admins, Profile Managers and Compliance Managers can see every profile in full.
+    const isOwnerOrAdmin =
+      viewerEmployeeId === employeeId ||
+      Boolean(viewer?.isAdmin) ||
+      Boolean(viewer?.portalRoles.some((r) => r.role === "PROFILE_MANAGER" || r.role === "COMPLIANCE_MANAGER"))
 
     const [workExperience, education, certifications, skills] = await Promise.all([
       this.prisma.employeeWorkExperience.findMany({

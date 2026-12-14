@@ -94,12 +94,12 @@ export class FamilyTreePdfService {
   }
 
   private async resolveGeneratedByLabel(actingEmployeeId?: string): Promise<string> {
-    if (!actingEmployeeId) return "NCBA Rwanda PeopleSuite"
+    if (!actingEmployeeId) return "NEXA by NCBA"
     const employee = await this.prisma.employee.findUnique({
       where: { employeeNumber: actingEmployeeId },
       select: { firstName: true, lastName: true },
     })
-    return employee ? `${employee.firstName} ${employee.lastName}` : "NCBA Rwanda PeopleSuite"
+    return employee ? `${employee.firstName} ${employee.lastName}` : "NEXA by NCBA"
   }
 
   private renderCover(doc: PDFKit.PDFDocument, count: number, scopeLabel: string, generatedAtLabel: string, generatedByLabel: string) {

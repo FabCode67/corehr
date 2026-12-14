@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { useActionState, useEffect } from "react"
 
+import { NexaLogo } from "@/components/brand/nexa-logo"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -48,11 +49,8 @@ export default function LoginPage() {
         <div aria-hidden="true" className="h-2 w-full bg-primary" />
         <div className="flex flex-col gap-6 py-6">
           <CardHeader>
-            <div className="mb-1 flex items-center gap-2.5">
-              <img src="/ncba-mark.svg" alt="NCBA" className="size-8" />
-              <span className="text-sm font-semibold text-foreground">
-                NCBA Rwanda PeopleSuite
-              </span>
+            <div className="mb-3">
+              <NexaLogo variant="wordmark" className="h-12" />
             </div>
             <CardTitle className="text-xl">Sign in</CardTitle>
             <CardDescription>Access your Staff or Admin HR portal.</CardDescription>

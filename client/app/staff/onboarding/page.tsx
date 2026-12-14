@@ -3,6 +3,7 @@ import { fetchAssignmentsForEmployee, fetchOnboardingProgress } from "@/lib/api/
 import { getSession } from "@/lib/get-session"
 
 import { OnboardingDocumentList } from "./onboarding-document-list"
+import { ProfileTabs } from "@/components/portal/profile-tabs"
 
 export default async function MyOnboardingPage() {
   const session = await getSession()
@@ -19,6 +20,8 @@ export default async function MyOnboardingPage() {
         <h1 className="text-2xl font-semibold text-foreground">My Onboarding</h1>
         <p className="text-sm text-muted-foreground">Upload the documents HR has requested and track their review status.</p>
       </div>
+
+      <ProfileTabs />
 
       {progressResult.ok && progressResult.data.total > 0 ? (
         <Card>

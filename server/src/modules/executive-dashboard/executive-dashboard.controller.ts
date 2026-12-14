@@ -1,8 +1,11 @@
-import { Controller, Get, Header, Query, StreamableFile } from "@nestjs/common"
+import { Controller, Get, Header, Query, StreamableFile, UseInterceptors } from "@nestjs/common"
+
+import { ShortCacheInterceptor } from "../../common/short-cache.interceptor"
 
 import { ExecutiveDashboardPdfService } from "./executive-dashboard-pdf.service"
 import { ExecutiveDashboardService } from "./executive-dashboard.service"
 
+@UseInterceptors(ShortCacheInterceptor)
 @Controller("executive-dashboard")
 export class ExecutiveDashboardController {
   constructor(

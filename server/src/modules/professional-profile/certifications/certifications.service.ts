@@ -10,6 +10,7 @@ import { COMMON_CERTIFICATION_ISSUERS } from "./certification-issuers"
 import { CreateCertificationDto } from "./dto/create-certification.dto"
 import { ReviewCertificationDto } from "./dto/review-certification.dto"
 import { UpdateCertificationDto } from "./dto/update-certification.dto"
+import { isAdminOrHasRole } from "../../../common/role-access.util"
 
 const CERTIFICATION_INCLUDE = {
   addedBy: { select: { employeeNumber: true, firstName: true, lastName: true } },
@@ -157,8 +158,9 @@ export class CertificationsService {
     if (record.verificationStatus !== "PENDING_REVIEW") {
       throw new BadRequestException("This record has already been reviewed.")
     }
-    const reviewer = await this.prisma.employee.findUnique({ where: { employeeNumber: dto.actingEmployeeId }, select: { isAdmin: true } })
-    if (!reviewer?.isAdmin) throw new BadRequestException("Only an HR administrator can review certifications.")
+    if (!(await isAdminOrHasRole(this.prisma, dto.actingEmployeeId, "PROFILE_MANAGER"))) {
+      throw new BadRequestException("Only an HR administrator or Profile Manager can review certifications.")
+    }
 
     const updated = await this.prisma.employeeCertification.update({
       where: { id },

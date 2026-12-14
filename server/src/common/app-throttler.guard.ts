@@ -28,6 +28,13 @@ export class AppThrottlerGuard extends ThrottlerGuard {
   protected async getTracker(req: Request): Promise<string> {
     const isLogin = req.method === "POST" && req.url.includes("/auth/login")
     const email = isLogin && req.body && typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : null
-    return email ? `login:${email}` : (req.ip ?? "unknown")
+    if (email) return `login:${email}`
+    // Every user's traffic reaches the API through the one Next.js server, so
+    // tracking by IP would make the whole bank share a single bucket. Track by
+    // session instead (the token's signature part identifies the session; it
+    // is only used as a bucket name here, the real check is JwtAuthGuard).
+    const bearer = req.headers.authorization
+    if (bearer?.startsWith("Bearer ")) return `session:${bearer.slice(-32)}`
+    return req.ip ?? "unknown"
   }
 }

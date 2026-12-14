@@ -9,6 +9,7 @@ import { PartnerForm } from "../../admin/employees/[id]/partner-form"
 import { ChildrenSection } from "../../admin/employees/[id]/children-section"
 import { addChild, addFamilyMember, removeChild, removeFamilyMember, updatePartner } from "./actions"
 import { FamilyMembersSection } from "./family-members-section"
+import { ProfileTabs } from "@/components/portal/profile-tabs"
 
 export default async function StaffFamilyPage() {
   const session = await getSession()
@@ -36,6 +37,8 @@ export default async function StaffFamilyPage() {
           time — HR can see everything you add.
         </p>
       </div>
+
+      <ProfileTabs />
 
       <Card>
         <CardHeader>

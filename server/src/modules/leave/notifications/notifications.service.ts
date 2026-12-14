@@ -18,6 +18,17 @@ import { PrismaService } from "../../../prisma/prisma.service"
 export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private adminCache: { at: number; ids: string[] } | null = null
+
+  /** Active HR admin ids, cached 30s — avoids a query per notification. */
+  private async adminIds(client: PrismaService | Prisma.TransactionClient): Promise<string[]> {
+    if (this.adminCache && Date.now() - this.adminCache.at < 30_000) return this.adminCache.ids
+    const rows = await client.employee.findMany({ where: { isAdmin: true, isActive: true }, select: { employeeNumber: true } })
+    const ids = rows.map((r) => r.employeeNumber)
+    this.adminCache = { at: Date.now(), ids }
+    return ids
+  }
+
   async create(
     params: {
       recipientEmployeeId: string
@@ -41,26 +52,19 @@ export class NotificationsService {
     tx?: Prisma.TransactionClient
   ) {
     const client = tx ?? this.prisma
-    const created = await client.notification.create({ data: params })
-
-    // HR runs the admin portal, and every HR Administrator is expected to
-    // stay on top of everything happening bank-wide — so every single
-    // notification anyone receives also gets copied to every active HR
-    // Administrator (Employee.isAdmin), not just the ones that already had a
-    // bespoke createForAllAdmins() call. Skips the primary recipient if
-    // they're themselves an admin, so they don't get the same notification
-    // twice. Mirrors the equivalent fan-out in EmailService.enqueue() for
-    // the email side of this same rule — see that method's doc comment.
-    const admins = await client.employee.findMany({
-      where: { isAdmin: true, isActive: true, employeeNumber: { not: params.recipientEmployeeId } },
-      select: { employeeNumber: true },
-    })
-    if (admins.length > 0) {
-      await client.notification.createMany({
-        data: admins.map((admin) => ({ ...params, recipientEmployeeId: admin.employeeNumber })),
-      })
+    const adminIds = (await this.adminIds(client)).filter((id) => id !== params.recipientEmployeeId)
+    const adminWrite = () =>
+      adminIds.length > 0
+        ? client.notification.createMany({ data: adminIds.map((id) => ({ ...params, recipientEmployeeId: id })) })
+        : Promise.resolve(null)
+    // Inside a transaction everything shares one connection, so stay sequential;
+    // otherwise write the primary row and the admin copies in parallel.
+    if (tx) {
+      const created = await client.notification.create({ data: params })
+      await adminWrite()
+      return created
     }
-
+    const [created] = await Promise.all([client.notification.create({ data: params }), adminWrite()])
     return created
   }
 
@@ -91,19 +95,9 @@ export class NotificationsService {
     const uniqueRecipients = Array.from(new Set(recipientEmployeeIds))
     if (uniqueRecipients.length === 0) return []
 
-    const created = await client.notification.createMany({
-      data: uniqueRecipients.map((recipientEmployeeId) => ({ ...params, recipientEmployeeId })),
-    })
-
-    const admins = await client.employee.findMany({
-      where: { isAdmin: true, isActive: true, employeeNumber: { notIn: uniqueRecipients } },
-      select: { employeeNumber: true },
-    })
-    if (admins.length > 0) {
-      await client.notification.createMany({
-        data: admins.map((admin) => ({ ...params, recipientEmployeeId: admin.employeeNumber })),
-      })
-    }
+    const adminIds = (await this.adminIds(client)).filter((id) => !uniqueRecipients.includes(id))
+    const rows = [...uniqueRecipients, ...adminIds].map((recipientEmployeeId) => ({ ...params, recipientEmployeeId }))
+    const created = await client.notification.createMany({ data: rows })
 
     return created
   }
@@ -125,10 +119,10 @@ export class NotificationsService {
     tx?: Prisma.TransactionClient
   ) {
     const client = tx ?? this.prisma
-    const admins = await client.employee.findMany({ where: { isAdmin: true, isActive: true }, select: { employeeNumber: true } })
-    if (admins.length === 0) return []
+    const ids = await this.adminIds(client)
+    if (ids.length === 0) return []
     return client.notification.createMany({
-      data: admins.map((admin) => ({ recipientEmployeeId: admin.employeeNumber, ...params })),
+      data: ids.map((id) => ({ recipientEmployeeId: id, ...params })),
     })
   }
 

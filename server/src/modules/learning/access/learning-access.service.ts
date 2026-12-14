@@ -30,14 +30,15 @@ export class LearningAccessService {
   async resolveScope(actingEmployeeId: string): Promise<LearningAccessScope> {
     const actor = await this.prisma.employee.findUnique({
       where: { employeeNumber: actingEmployeeId },
-      include: { position: true },
+      include: { position: true, portalRoles: { select: { role: true } } },
     })
 
     if (!actor) {
       throw new NotFoundException(`Employee ${actingEmployeeId} not found`)
     }
 
-    if (actor.isAdmin) {
+    // Compliance Managers see and assign learning bank-wide (mandatory/compliance training).
+    if (actor.isAdmin || actor.portalRoles.some((r) => r.role === "COMPLIANCE_MANAGER")) {
       return { allowAll: true, employeeIds: [], departmentIds: [] }
     }
 

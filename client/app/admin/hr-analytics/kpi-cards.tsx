@@ -27,7 +27,7 @@ import type {
  */
 
 const ACCENTS = {
-  gold: { bar: "bg-[#B8860B]", text: "text-[#B8860B]", bg: "bg-[#B8860B]/10", hex: "#B8860B" },
+  gold: { bar: "bg-[#02A9DA]", text: "text-[#02A9DA]", bg: "bg-[#02A9DA]/10", hex: "#02A9DA" },
   purple: { bar: "bg-[#7F77DD]", text: "text-[#7F77DD]", bg: "bg-[#7F77DD]/10", hex: "#7F77DD" },
   mint: { bar: "bg-[#5DCAA5]", text: "text-[#5DCAA5]", bg: "bg-[#5DCAA5]/10", hex: "#5DCAA5" },
   pink: { bar: "bg-[#D4537E]", text: "text-[#D4537E]", bg: "bg-[#D4537E]/10", hex: "#D4537E" },
@@ -90,7 +90,7 @@ function KpiShell({
   const pillClasses = pill
     ? {
         good: "bg-[#5DCAA5]/15 text-[#3d8f70]",
-        warn: "bg-[#B8860B]/15 text-[#8a6508]",
+        warn: "bg-[#02A9DA]/15 text-[#007aa3]",
         bad: "bg-[#D4537E]/15 text-[#b13a5c]",
       }[pill.tone]
     : ""

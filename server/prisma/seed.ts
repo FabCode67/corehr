@@ -344,14 +344,14 @@ async function seedEmailTemplates(adminEmployeeNumber: string) {
   function emailShell(title: string, innerHtml: string) {
     return `<div style="font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 0 auto; color: #1f2937;">
   <div style="background:#0f4c81; padding: 20px 28px; border-radius: 6px 6px 0 0;">
-    <span style="color:#ffffff; font-size: 18px; font-weight: bold;">NCBA Rwanda &mdash; PeopleSuite</span>
+    <span style="color:#ffffff; font-size: 18px; font-weight: bold;">NCBA Rwanda &mdash; NEXA</span>
   </div>
   <div style="border: 1px solid #e5e7eb; border-top: none; padding: 28px; border-radius: 0 0 6px 6px;">
     <h2 style="margin-top:0; color:#0f4c81;">${title}</h2>
     ${innerHtml}
     <p style="margin-top: 32px; font-size: 13px; color: #6b7280;">
       Questions? Contact NCBA Rwanda Human Resource at {{hr_contact_phone}}.<br />
-      This is an automated message from NCBA Rwanda PeopleSuite &mdash; please do not reply directly to this email.
+      This is an automated message from NEXA by NCBA &mdash; please do not reply directly to this email.
     </p>
   </div>
 </div>`
@@ -381,7 +381,7 @@ async function seedEmailTemplates(adminEmployeeNumber: string) {
           <tr><td style="padding:4px 0; color:#6b7280;">Position</td><td style="padding:4px 0; font-weight:bold;">{{position}}</td></tr>
           <tr><td style="padding:4px 0; color:#6b7280;">Start Date</td><td style="padding:4px 0; font-weight:bold;">{{start_date}}</td></tr>
         </table>
-        <p><a href="{{login_url}}" style="background:#0f4c81; color:#fff; padding:10px 18px; text-decoration:none; border-radius:4px;">Log in to PeopleSuite</a></p>
+        <p><a href="{{login_url}}" style="background:#0f4c81; color:#fff; padding:10px 18px; text-decoration:none; border-radius:4px;">Log in to NEXA</a></p>
         <p>Your temporary login details:</p>
         <p>Username: <strong>{{username}}</strong><br />Temporary Password: <strong>{{temporary_password}}</strong></p>
         <p>For security, you'll be asked to change this password and accept the Terms of Use the first time you log in.</p>`

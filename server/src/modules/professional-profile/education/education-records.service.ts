@@ -7,6 +7,7 @@ import { NotificationsService } from "../../leave/notifications/notifications.se
 import { CreateEducationRecordDto } from "./dto/create-education-record.dto"
 import { ReviewEducationRecordDto } from "./dto/review-education-record.dto"
 import { UpdateEducationRecordDto } from "./dto/update-education-record.dto"
+import { isAdminOrHasRole } from "../../../common/role-access.util"
 
 const EDUCATION_INCLUDE = {
   institutionRef: true,
@@ -152,8 +153,9 @@ export class EducationRecordsService {
     if (record.verificationStatus !== "PENDING_REVIEW") {
       throw new BadRequestException("This record has already been reviewed.")
     }
-    const reviewer = await this.prisma.employee.findUnique({ where: { employeeNumber: dto.actingEmployeeId }, select: { isAdmin: true } })
-    if (!reviewer?.isAdmin) throw new BadRequestException("Only an HR administrator can review education records.")
+    if (!(await isAdminOrHasRole(this.prisma, dto.actingEmployeeId, "PROFILE_MANAGER"))) {
+      throw new BadRequestException("Only an HR administrator or Profile Manager can review education records.")
+    }
 
     const updated = await this.prisma.employeeEducation.update({
       where: { id },

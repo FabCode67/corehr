@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, Param, Post, Query } from "@nestjs/common"
+import { Body, Controller, Delete, Get, Param, Post, Query, UseInterceptors } from "@nestjs/common"
+
+import { ShortCacheInterceptor } from "../../common/short-cache.interceptor"
 import { ApiTags } from "@nestjs/swagger"
 
 import { HrAnalyticsAccessService } from "./access/hr-analytics-access.service"
@@ -18,6 +20,7 @@ type Query_ = Record<string, string | undefined>
  * them do writes beyond saved views and the access log.
  */
 @ApiTags("HR Analytics")
+@UseInterceptors(ShortCacheInterceptor)
 @Controller("hr-analytics")
 export class HrAnalyticsController {
   constructor(

@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { PrismaService } from "../../../prisma/prisma.service"
 import { CreateInstitutionDto } from "./dto/create-institution.dto"
 import { ReviewInstitutionDto } from "./dto/review-institution.dto"
+import { isAdminOrHasRole } from "../../../common/role-access.util"
 
 @Injectable()
 export class InstitutionsService {
@@ -135,8 +136,9 @@ export class InstitutionsService {
     if (institution.verificationStatus !== "PENDING_REVIEW") {
       throw new BadRequestException("This institution has already been reviewed.")
     }
-    const reviewer = await this.prisma.employee.findUnique({ where: { employeeNumber: dto.actingEmployeeId }, select: { isAdmin: true } })
-    if (!reviewer?.isAdmin) throw new BadRequestException("Only an HR administrator can review institutions.")
+    if (!(await isAdminOrHasRole(this.prisma, dto.actingEmployeeId, "PROFILE_MANAGER"))) {
+      throw new BadRequestException("Only an HR administrator or Profile Manager can review institutions.")
+    }
 
     return this.prisma.academicInstitution.update({
       where: { id },

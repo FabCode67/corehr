@@ -17,7 +17,7 @@ import {
 
 import { ChartTooltip } from "./chart-tooltip"
 
-const COLORS = ["#0A2647", "#B8860B", "#3B2412", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
+const COLORS = ["#0A2647", "#02A9DA", "#4C78B5", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
 
 const EMPTY_STATE = <p className="py-8 text-center text-sm text-muted-foreground">No data yet.</p>
 
@@ -26,7 +26,7 @@ const EMPTY_STATE = <p className="py-8 text-center text-sm text-muted-foreground
  *  copy would say about it. */
 function fillRateColor(rate: number) {
   if (rate < 50) return "#D4537E"
-  if (rate < 75) return "#B8860B"
+  if (rate < 75) return "#02A9DA"
   return "#5DCAA5"
 }
 
@@ -169,8 +169,8 @@ export function PerformanceBellCurveChart({
       <AreaChart data={sorted} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
         <defs>
           <linearGradient id="expectedCurveFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#B8860B" stopOpacity={0.35} />
-            <stop offset="95%" stopColor="#B8860B" stopOpacity={0.02} />
+            <stop offset="5%" stopColor="#02A9DA" stopOpacity={0.35} />
+            <stop offset="95%" stopColor="#02A9DA" stopOpacity={0.02} />
           </linearGradient>
           <linearGradient id="actualCurveFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor="#0A2647" stopOpacity={0.3} />
@@ -186,7 +186,7 @@ export function PerformanceBellCurveChart({
           type="natural"
           dataKey="expectedPercentage"
           name="Expected % (bell curve)"
-          stroke="#B8860B"
+          stroke="#02A9DA"
           strokeWidth={2}
           fill="url(#expectedCurveFill)"
           connectNulls
@@ -304,7 +304,7 @@ export function RatingsByDepartmentChart({ data }: { data: { departmentName: str
         <XAxis type="number" tick={{ fontSize: 11 }} domain={[0, 5]} />
         <YAxis type="category" dataKey="departmentName" tick={{ fontSize: 11 }} width={168} />
         <Tooltip content={<ChartTooltip />} cursor={{ fill: "var(--muted)" }} />
-        <Bar dataKey="averageRating" name="Avg. Rating" fill="#B8860B" radius={[0, 4, 4, 0]} maxBarSize={22} />
+        <Bar dataKey="averageRating" name="Avg. Rating" fill="#02A9DA" radius={[0, 4, 4, 0]} maxBarSize={22} />
       </BarChart>
     </ResponsiveContainer>
   )

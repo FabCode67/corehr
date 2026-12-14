@@ -15,13 +15,13 @@ import { join } from "path"
 export const REPORT_THEME = {
   colors: {
     navy: "0A2647",
-    gold: "B8860B",
+    gold: "02A9DA",
     purple: "7F77DD",
     mint: "5DCAA5",
     pink: "D4537E",
     orange: "D85A30",
     teal: "2E7D6B",
-    brown: "3B2412",
+    brown: "4C78B5",
     text: "333333",
     muted: "555555",
     mutedLight: "888888",
@@ -31,7 +31,7 @@ export const REPORT_THEME = {
    *  "correct" color (e.g. band/department breakdowns) — same seven values
    *  used across the client dashboard's own charts, for visual continuity
    *  between what an exec sees on screen and what's in the exported file. */
-  chartPalette: ["0A2647", "B8860B", "7F77DD", "5DCAA5", "D4537E", "D85A30", "2E7D6B"],
+  chartPalette: ["0A2647", "02A9DA", "7F77DD", "5DCAA5", "D4537E", "D85A30", "2E7D6B"],
 } as const
 
 /** Threshold constants behind buildRecommendations()/buildCustomRecommendations()

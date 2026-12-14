@@ -8,7 +8,7 @@ import type { ChatArtifact } from "@/lib/api/ai-assistant"
 
 import { confirmActionAction, rejectActionAction } from "./actions"
 
-const COLORS = ["#0A2647", "#B8860B", "#3B2412", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
+const COLORS = ["#0A2647", "#02A9DA", "#4C78B5", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
 
 function ChartArtifact({ artifact }: { artifact: Extract<ChatArtifact, { type: "chart" }> }) {
   const nameKey = artifact.nameKey ?? "name"

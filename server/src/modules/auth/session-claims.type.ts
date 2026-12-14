@@ -20,4 +20,6 @@ export interface SessionClaims {
   isDirector?: boolean
   /** Deputy Director (COO) — gets the COO dashboard. */
   isDeputyDirector?: boolean
+  /** Extra portal roles (PROFILE_MANAGER, COMPLIANCE_MANAGER, RISK_MANAGER), read at login. */
+  roles?: string[]
 }

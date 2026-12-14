@@ -1,7 +1,7 @@
 import { jwtVerify } from "jose"
 
 /**
- * Session handling for NCBA Rwanda PeopleSuite.
+ * Session handling for NEXA by NCBA.
  *
  * The cookie IS the JWT the NestJS API signs at POST /auth/login (see
  * server/src/modules/auth/auth.service.ts) — not a separately re-encoded
@@ -17,6 +17,8 @@ import { jwtVerify } from "jose"
  */
 
 export type Role = "staff" | "admin"
+
+export type PortalRole = "PROFILE_MANAGER" | "COMPLIANCE_MANAGER" | "RISK_MANAGER"
 
 export interface SessionUser {
   /** Always the underlying Employee's id — every login is a real employee
@@ -40,6 +42,8 @@ export interface SessionUser {
   isDirector?: boolean
   /** Deputy Director (COO). */
   isDeputyDirector?: boolean
+  /** Extra portal roles: PROFILE_MANAGER, COMPLIANCE_MANAGER, RISK_MANAGER. */
+  roles?: PortalRole[]
 }
 
 export const SESSION_COOKIE = "ps_session"
@@ -74,7 +78,7 @@ export async function decodeSession(token: string | undefined | null): Promise<S
   try {
     const { payload } = await jwtVerify(token, JWT_SECRET)
     if (!isSessionUserShape(payload)) return null
-    return { ...payload, mustChangePassword: Boolean(payload.mustChangePassword), isDirector: Boolean(payload.isDirector), isDeputyDirector: Boolean(payload.isDeputyDirector) } as SessionUser
+    return { ...payload, mustChangePassword: Boolean(payload.mustChangePassword), isDirector: Boolean(payload.isDirector), isDeputyDirector: Boolean(payload.isDeputyDirector), roles: Array.isArray((payload as { roles?: unknown }).roles) ? ((payload as { roles: PortalRole[] }).roles) : [] } as SessionUser
   } catch {
     return null
   }

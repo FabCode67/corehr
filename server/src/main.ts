@@ -8,6 +8,15 @@ import { AppModule } from "./app.module"
 async function bootstrap() {
   const app = await NestFactory.create(AppModule)
 
+  // Gzip JSON responses (large dashboards and lists shrink a lot over the wire).
+  // Optional: skipped quietly if the "compression" package isn't installed yet.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const compression = require("compression") as () => import("express").RequestHandler
+    app.use(compression())
+  } catch {
+    // run `npm install` in the server folder to enable it
+  }
   app.use(helmet())
   app.enableCors({
     origin: process.env.CORS_ORIGIN?.split(",") ?? true,
@@ -23,7 +32,7 @@ async function bootstrap() {
   )
 
   const swaggerConfig = new DocumentBuilder()
-    .setTitle("NCBA Rwanda PeopleSuite API")
+    .setTitle("NEXA by NCBA API")
     .setDescription(
       "HCM platform API — organizational structure, employees, and HR processes."
     )
@@ -36,7 +45,7 @@ async function bootstrap() {
   const port = process.env.PORT ? Number(process.env.PORT) : 4000
   await app.listen(port)
   // eslint-disable-next-line no-console
-  console.log(`NCBA Rwanda PeopleSuite API listening on port ${port}`)
+  console.log(`NEXA by NCBA API listening on port ${port}`)
 }
 
 bootstrap()

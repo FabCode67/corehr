@@ -1,5 +1,7 @@
 import { Alex_Brush, Geist_Mono } from "next/font/google"
 
+import type { Metadata } from "next"
+
 import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { cn } from "@/lib/utils";
@@ -21,6 +23,11 @@ const fontSignature = Alex_Brush({
   weight: "400",
   variable: "--font-signature",
 })
+
+export const metadata: Metadata = {
+  title: "NEXA by NCBA",
+  description: "NEXA by NCBA: smarter HR, better people experience.",
+}
 
 export default function RootLayout({
   children,

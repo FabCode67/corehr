@@ -6,6 +6,9 @@ import { ThrottlerModule } from "@nestjs/throttler"
 import { AppThrottlerGuard } from "./common/app-throttler.guard"
 import { PrismaModule } from "./prisma/prisma.module"
 import { OrganizationModule } from "./modules/organization/organization.module"
+import { PortalRolesModule } from "./modules/portal-roles/portal-roles.module"
+import { ComplianceModule } from "./modules/compliance/compliance.module"
+import { RiskModule } from "./modules/risk/risk.module"
 import { BranchesModule } from "./modules/branches/branches.module"
 import { EmployeesModule } from "./modules/employees/employees.module"
 import { UploadsModule } from "./modules/uploads/uploads.module"
@@ -87,9 +90,12 @@ import { EdwhReportModule } from "./modules/edwh-report/edwh-report.module"
     // Coarse global limit (see AppThrottlerGuard's doc comment for why IP
     // tracking is blunt in this app's architecture); overridden down to
     // 5/min on POST /auth/login specifically via @Throttle() there.
-    ThrottlerModule.forRoot([{ name: "default", ttl: 60_000, limit: 300 }]),
+    ThrottlerModule.forRoot([{ name: "default", ttl: 60_000, limit: Number(process.env.THROTTLE_LIMIT_PER_MINUTE ?? 600) }]),
     PrismaModule,
     OrganizationModule,
+    PortalRolesModule,
+    ComplianceModule,
+    RiskModule,
     BranchesModule,
     EmployeesModule,
     UploadsModule,

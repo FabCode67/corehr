@@ -18,7 +18,9 @@ import {
   type OverdueTrainingAlert,
 } from "@/lib/api/notifications-actions"
 
-const POLL_INTERVAL_MS = 60_000
+// Every open tab polls, so keep this modest: 3 minutes, paused while the tab is hidden,
+// and refreshed the moment the tab becomes visible again.
+const POLL_INTERVAL_MS = 180_000
 
 function relativeTime(iso: string) {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60_000)
@@ -37,7 +39,7 @@ function relativeTime(iso: string) {
  * professional profile — see notifications-actions.ts's doc comment) and
  * live-computed overdue-mandatory-training alerts (same data as
  * MandatoryTrainingBanner, which has no stored rows to read). Polls every
- * 60s and also re-fetches on open, so the badge count doesn't require a
+ * 3 minutes (only while visible) and also re-fetches on open, so the badge count doesn't require a
  * page refresh to update.
  */
 export function NotificationBell({ employeeId, role }: { employeeId: string; role: Role }) {
@@ -60,8 +62,17 @@ export function NotificationBell({ employeeId, role }: { employeeId: string; rol
   useEffect(() => {
     if (!employeeId) return
     refresh()
-    const interval = setInterval(refresh, POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") refresh()
+    }, POLL_INTERVAL_MS)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employeeId])
 

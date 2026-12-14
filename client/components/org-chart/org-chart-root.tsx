@@ -49,11 +49,11 @@ export function OrgChartRoot({ root }: OrgChartRootProps) {
         <div
           className={cn(
             "relative w-[220px] rounded-lg border p-3 text-left shadow-lg",
-            "bg-gradient-to-b from-[#123a61] to-[#0d2c4d] border-[#B8860B]/60"
+            "bg-gradient-to-b from-[#123a61] to-[#0d2c4d] border-[#02A9DA]/60"
           )}
         >
           <div className="flex items-center gap-1.5">
-            <Users className="size-3.5 shrink-0 text-[#B8860B]" />
+            <Users className="size-3.5 shrink-0 text-[#02A9DA]" />
             <p className="text-[13px] leading-tight font-semibold text-white">
               {root.department.name}
             </p>
@@ -66,7 +66,7 @@ export function OrgChartRoot({ root }: OrgChartRootProps) {
           ) : null}
 
           <div className="mt-2 flex flex-wrap items-center gap-1">
-            <span className="rounded bg-[#B8860B]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#e0b84a]">
+            <span className="rounded bg-[#02A9DA]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#7fdcff]">
               {teamMembers.length} {teamMembers.length === 1 ? "position" : "positions"}
             </span>
           </div>

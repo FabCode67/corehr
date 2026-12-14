@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
 
 import { ChartTooltip } from "./chart-tooltip"
 
-const COLORS = ["#0A2647", "#B8860B", "#3B2412", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
+const COLORS = ["#0A2647", "#02A9DA", "#4C78B5", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
 
 const EMPTY_STATE = <p className="py-8 text-center text-sm text-muted-foreground">No data yet.</p>
 
