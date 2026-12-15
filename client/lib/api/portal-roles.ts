@@ -24,8 +24,8 @@ export interface RoleAuditEntry {
   id: string
   employeeNumber: string
   employeeName: string
-  role: PortalRole
-  action: "GRANTED" | "REVOKED"
+  role: PortalRole | "TWO_FACTOR"
+  action: "GRANTED" | "REVOKED" | "RESET"
   performedById: string
   performedByName: string
   createdAt: string

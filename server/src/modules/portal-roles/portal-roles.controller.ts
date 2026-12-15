@@ -46,6 +46,11 @@ export class PortalRolesController {
     return this.service.setActive(req.user.employeeId, employeeId, dto.active)
   }
 
+  @Post("accounts/:employeeId/reset-2fa")
+  resetTwoFactor(@Req() req: Authed, @Param("employeeId") employeeId: string) {
+    return this.service.resetTwoFactor(req.user.employeeId, employeeId)
+  }
+
   @Post("accounts/:employeeId/send-reset")
   sendReset(@Req() req: Authed, @Param("employeeId") employeeId: string) {
     return this.service.sendPasswordReset(req.user.employeeId, employeeId)

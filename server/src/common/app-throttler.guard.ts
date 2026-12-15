@@ -33,6 +33,12 @@ export class AppThrottlerGuard extends ThrottlerGuard {
     // tracking by IP would make the whole bank share a single bucket. Track by
     // session instead (the token's signature part identifies the session; it
     // is only used as a bucket name here, the real check is JwtAuthGuard).
+    // The 2FA endpoints carry a short-lived token in the body; bucket by it so one
+    // user's attempts don't count against everyone else behind the same server IP.
+    if (req.method === "POST" && req.url.includes("/auth/2fa/") && req.body) {
+      const t = req.body.challengeToken ?? req.body.setupToken
+      if (typeof t === "string" && t.length > 16) return `2fa:${t.slice(-24)}`
+    }
     const bearer = req.headers.authorization
     if (bearer?.startsWith("Bearer ")) return `session:${bearer.slice(-32)}`
     return req.ip ?? "unknown"

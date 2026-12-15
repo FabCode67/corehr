@@ -125,7 +125,16 @@ export class PortalRolesService {
 
   async audit(actingEmployeeId: string) {
     await this.assertCanManage(actingEmployeeId)
-    const logs = await this.prisma.roleChangeLog.findMany({ orderBy: { createdAt: "desc" }, take: 150 })
+    const [roleLogs, securityLogs] = await Promise.all([
+      this.prisma.roleChangeLog.findMany({ orderBy: { createdAt: "desc" }, take: 150 }),
+      this.prisma.securityAuditLog.findMany({ orderBy: { createdAt: "desc" }, take: 150 }),
+    ])
+    const logs = [
+      ...roleLogs.map((l) => ({ id: l.id, employeeNumber: l.employeeNumber, role: l.role as string, action: l.action as string, performedById: l.performedById, createdAt: l.createdAt })),
+      ...securityLogs.map((l) => ({ id: l.id, employeeNumber: l.employeeNumber, role: "TWO_FACTOR", action: l.action, performedById: l.performedById, createdAt: l.createdAt })),
+    ]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, 150)
     const ids = [...new Set(logs.flatMap((l) => [l.employeeNumber, l.performedById]))]
     const people = await this.prisma.employee.findMany({ where: { employeeNumber: { in: ids } }, select: { employeeNumber: true, firstName: true, lastName: true } })
     const nameOf = new Map(people.map((p) => [p.employeeNumber, `${p.firstName} ${p.lastName}`.trim()]))
@@ -148,6 +157,26 @@ export class PortalRolesService {
     const target = await this.prisma.employee.findUnique({ where: { employeeNumber: employeeId }, select: { employeeNumber: true } })
     if (!target) throw new NotFoundException(`Employee ${employeeId} not found`)
     await this.prisma.employee.update({ where: { employeeNumber: employeeId }, data: { isActive: active } })
+    return { success: true }
+  }
+
+  /**
+   * Clears someone's two-factor setup (lost phone, changed number…). At their next sign-in they
+   * enrol again. Cannot be used on yourself, and is written to the audit log.
+   */
+  async resetTwoFactor(actingEmployeeId: string, employeeId: string) {
+    await this.assertCanManage(actingEmployeeId)
+    if (employeeId === actingEmployeeId) throw new BadRequestException("Ask another administrator to reset your two-factor sign-in.")
+    const target = await this.prisma.employee.findUnique({ where: { employeeNumber: employeeId }, select: { employeeNumber: true } })
+    if (!target) throw new NotFoundException(`Employee ${employeeId} not found`)
+    await this.prisma.$transaction([
+      this.prisma.employee.update({
+        where: { employeeNumber: employeeId },
+        data: { twoFactorMethod: null, twoFactorSecret: null, twoFactorLastStep: null, twoFactorEnabledAt: null, twoFactorFailedAttempts: 0, twoFactorLockedUntil: null },
+      }),
+      this.prisma.twoFactorChallenge.deleteMany({ where: { employeeNumber: employeeId } }),
+      this.prisma.securityAuditLog.create({ data: { employeeNumber: employeeId, action: "RESET", performedById: actingEmployeeId } }),
+    ])
     return { success: true }
   }
 

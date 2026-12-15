@@ -7,11 +7,16 @@ import { ChangePasswordDto } from "./dto/change-password.dto"
 import { ForgotPasswordDto, ResetPasswordDto } from "./dto/forgot-password.dto"
 import { LoginDto } from "./dto/login.dto"
 import { Public } from "./public.decorator"
+import { TwoFactorChallengeDto, TwoFactorSetupConfirmDto, TwoFactorSetupStartDto, TwoFactorVerifyDto } from "./two-factor.dto"
+import { TwoFactorService } from "./two-factor.service"
 
 @ApiTags("Auth")
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly twoFactor: TwoFactorService
+  ) {}
 
   // The only endpoint in the entire API that doesn't require a valid
   // session token — everything else sits behind JwtAuthGuard (registered
@@ -24,6 +29,34 @@ export class AuthController {
   @Post("login")
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto)
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post("2fa/verify")
+  verifyTwoFactor(@Body() dto: TwoFactorVerifyDto) {
+    return this.authService.verifyTwoFactor(dto.challengeToken, dto.code)
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post("2fa/resend")
+  resendTwoFactor(@Body() dto: TwoFactorChallengeDto) {
+    return this.twoFactor.resendLoginCode(dto.challengeToken)
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post("2fa/setup/start")
+  startTwoFactorSetup(@Body() dto: TwoFactorSetupStartDto) {
+    return this.twoFactor.setupStart(dto.setupToken, dto.method)
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post("2fa/setup/confirm")
+  confirmTwoFactorSetup(@Body() dto: TwoFactorSetupConfirmDto) {
+    return this.authService.confirmTwoFactorSetup(dto.setupToken, dto.method, dto.code)
   }
 
   @Public()

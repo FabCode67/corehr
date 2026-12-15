@@ -17,12 +17,16 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
 import { login, type LoginState } from "./actions"
+import { TwoFactorPanel } from "./two-factor-panel"
 
 const initialState: LoginState = {}
 
 export default function LoginPage() {
   const [state, formAction, pending] = useActionState(login, initialState)
   const [idle, setIdle] = useState(false)
+  // Set when the user chooses "Back to sign in" from the second step.
+  const [cancelledFor, setCancelledFor] = useState<unknown>(null)
+  const twoFactor = state?.twoFactor && cancelledFor !== state ? state.twoFactor : null
   useEffect(() => {
     setIdle(new URLSearchParams(window.location.search).get("reason") === "idle")
   }, [])
@@ -56,11 +60,19 @@ export default function LoginPage() {
             <div className="mb-3">
               <NexaLogo variant="wordmark" className="h-12" />
             </div>
-            <CardTitle className="text-xl">Sign in</CardTitle>
-            <CardDescription>Access your Staff or Admin HR portal.</CardDescription>
+            {twoFactor ? null : (
+              <>
+                <CardTitle className="text-xl">Sign in</CardTitle>
+                <CardDescription>Access your Staff or Admin HR portal.</CardDescription>
+              </>
+            )}
           </CardHeader>
 
-          <form action={formAction}>
+          {twoFactor ? (
+            <TwoFactorPanel step={twoFactor} onCancel={() => setCancelledFor(state)} />
+          ) : null}
+
+          <form action={formAction} className={twoFactor ? "hidden" : undefined}>
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="email">Work email</Label>

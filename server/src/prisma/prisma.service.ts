@@ -78,6 +78,7 @@ export class PrismaService
       omit: {
         employee: {
           passwordHash: true,
+          twoFactorSecret: true,
         },
       },
       ...(datasourceUrl ? { datasources: { db: { url: datasourceUrl } } } : {}),

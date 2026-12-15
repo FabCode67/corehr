@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 
 import { Button } from "@/components/ui/button"
-import { assignRole, revokeRole, sendAccountReset, setAccountActive } from "@/lib/api/portal-roles-actions"
+import { assignRole, resetTwoFactor, revokeRole, sendAccountReset, setAccountActive } from "@/lib/api/portal-roles-actions"
 import { PORTAL_ROLES } from "@/lib/portal-roles"
 import type { PortalRole } from "@/lib/session"
 import { cn } from "@/lib/utils"
@@ -59,6 +59,20 @@ export function PersonControls({
         <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => run("reset", () => sendAccountReset(employeeNumber), "Reset link sent.")}>
           {busy === "reset" ? "Sending…" : "Send reset link"}
         </Button>
+        {!isSelf ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => {
+              if (!window.confirm("Reset this person's two-factor sign-in? They will set it up again at their next sign-in.")) return
+              run("2fa", () => resetTwoFactor(employeeNumber), "Two-factor reset. They will set it up again at next sign-in.")
+            }}
+          >
+            {busy === "2fa" ? "Resetting…" : "Reset 2FA"}
+          </Button>
+        ) : null}
         {!isSelf ? (
           <Button
             type="button"

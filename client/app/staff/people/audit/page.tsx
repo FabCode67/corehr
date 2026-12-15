@@ -19,7 +19,7 @@ export default async function RoleAuditPage() {
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-semibold text-foreground">People Admin</h1>
-        <p className="text-sm text-muted-foreground">Every role granted or removed, newest first.</p>
+        <p className="text-sm text-muted-foreground">Every role granted or removed, and every two-factor reset, newest first.</p>
       </div>
       <PeopleTabs />
       {!result.ok ? (
@@ -52,7 +52,7 @@ export default async function RoleAuditPage() {
                   <td className="px-4 py-3 font-medium text-foreground">{row.employeeName}</td>
                   <td className="px-4 py-3">{roleLabel(row.role)}</td>
                   <td className="px-4 py-3">
-                    <Badge variant={row.action === "GRANTED" ? "success" : "outline"}>{row.action === "GRANTED" ? "Granted" : "Removed"}</Badge>
+                    <Badge variant={row.action === "GRANTED" ? "success" : "outline"}>{row.action === "GRANTED" ? "Granted" : row.action === "RESET" ? "Reset" : "Removed"}</Badge>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">{row.performedByName}</td>
                 </tr>

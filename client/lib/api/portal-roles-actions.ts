@@ -31,3 +31,6 @@ export async function setAccountActive(employeeId: string, active: boolean) {
 export async function sendAccountReset(employeeId: string) {
   return run(`/portal-roles/accounts/${encodeURIComponent(employeeId)}/send-reset`)
 }
+export async function resetTwoFactor(employeeId: string) {
+  return run(`/portal-roles/accounts/${encodeURIComponent(employeeId)}/reset-2fa`)
+}

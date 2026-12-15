@@ -11,6 +11,7 @@ import { ChangePasswordDto } from "./dto/change-password.dto"
 import { ForgotPasswordDto, ResetPasswordDto } from "./dto/forgot-password.dto"
 import { LoginDto } from "./dto/login.dto"
 import type { SessionClaims } from "./session-claims.type"
+import { TwoFactorService, twoFactorEnforced } from "./two-factor.service"
 
 const SALT_ROUNDS = 10
 const RESET_TOKEN_MINUTES = 30
@@ -36,7 +37,8 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
-    private readonly mailer: MailerService
+    private readonly mailer: MailerService,
+    private readonly twoFactor: TwoFactorService
   ) {}
 
   async login(dto: LoginDto) {
@@ -71,6 +73,27 @@ export class AuthService {
       throw new UnauthorizedException("Your temporary password has expired. Please contact HR to have your account reset.")
     }
 
+    // Password is correct. With two-factor on, the user still has to prove the
+    // second factor (or enrol in it) before any session exists.
+    if (twoFactorEnforced()) {
+      return this.twoFactor.beginForEmployee(employee)
+    }
+
+    return this.issueSession(employee)
+  }
+
+  /** Final step of every successful sign-in (password only, or password + second factor). */
+  async issueSession(employee: {
+    employeeNumber: string
+    firstName: string
+    middleName: string | null
+    lastName: string
+    email: string
+    isAdmin: boolean
+    mustChangePassword: boolean
+    position?: { title: string; department: { name: string }; level?: { code: string; name: string } | null } | null
+    branch?: { name: string } | null
+  }) {
     const portalRoles = await this.prisma.employeeRole.findMany({ where: { employeeNumber: employee.employeeNumber }, select: { role: true } })
 
     const claims: SessionClaims = {
@@ -90,6 +113,21 @@ export class AuthService {
     const accessToken = this.jwtService.sign(claims)
 
     return { accessToken }
+  }
+
+  /** Completes sign-in after the second factor was verified or enrolled. */
+  async completeTwoFactorLogin(employeeNumber: string) {
+    const employee = await this.prisma.employee.findUnique({ where: { employeeNumber }, include: LOGIN_INCLUDE })
+    if (!employee || !employee.isActive) throw new UnauthorizedException("Your sign-in session expired. Please sign in again.")
+    return this.issueSession(employee)
+  }
+
+  async verifyTwoFactor(challengeToken: string, code: string) {
+    return this.completeTwoFactorLogin(await this.twoFactor.verifyLogin(challengeToken, code))
+  }
+
+  async confirmTwoFactorSetup(setupToken: string, method: "EMAIL" | "TOTP", code: string) {
+    return this.completeTwoFactorLogin(await this.twoFactor.setupConfirm(setupToken, method, code))
   }
 
   async changePassword(dto: ChangePasswordDto) {

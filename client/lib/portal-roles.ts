@@ -7,4 +7,4 @@ export const PORTAL_ROLES: { role: PortalRole; label: string; description: strin
   { role: "RISK_MANAGER", label: "Risk Manager", description: "Monitors workforce risk and maintains the HR risk register." },
 ]
 
-export const roleLabel = (role: string) => PORTAL_ROLES.find((r) => r.role === role)?.label ?? role
+export const roleLabel = (role: string) => (role === "TWO_FACTOR" ? "Two-factor sign-in" : PORTAL_ROLES.find((r) => r.role === role)?.label ?? role)

@@ -40,20 +40,20 @@ test.describe("signed-out visitor", () => {
   })
 })
 
-test.describe("signed-in user (seeded HR admin)", () => {
+test.describe("password is correct (seeded HR admin)", () => {
   const email = process.env.SEED_HR_HEAD_EMAIL ?? "mwanafunzifabrice@gmail.com"
   const password = process.env.SEED_HR_HEAD_PASSWORD ?? "Staff@123"
 
-  test("signing in leaves the login page, and /login and / no longer show it", async ({ page }) => {
+  test("a correct password alone does not sign you in: the second step is required", async ({ page }) => {
     await page.goto("/login")
     await page.getByLabel("Work email").fill(email)
     await page.getByLabel("Password").fill(password)
     await page.getByRole("button", { name: "Sign in" }).click()
 
-    // A new account lands on /change-password; an established one on its portal.
-    // Fail with the on-screen error text instead of a bare URL mismatch.
+    // Either "Set up two-factor sign-in" (first time) or "Enter your code" (already set up).
+    // Fail with the on-screen error text if the password itself was rejected.
     await Promise.race([
-      page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 20_000 }),
+      page.getByTestId("two-factor-title").waitFor({ timeout: 20_000 }),
       page
         .getByTestId("login-error")
         .waitFor({ timeout: 20_000 })
@@ -61,11 +61,21 @@ test.describe("signed-in user (seeded HR admin)", () => {
           throw new Error(`Login failed with message: "${await page.getByTestId("login-error").innerText()}"`)
         }),
     ])
-    await expect(page).toHaveURL(/\/(change-password|admin|staff)/)
+    await expect(page.getByTestId("two-factor-title")).toHaveText(/Set up two-factor sign-in|Enter your code/)
 
+    // No session exists yet, so protected pages still bounce to login.
+    await page.goto("/admin")
+    await expect(page).toHaveURL(/\/login\?next=/)
+  })
+
+  test("the setup step offers both methods", async ({ page }) => {
     await page.goto("/login")
-    await expect(page).not.toHaveURL(/\/login/)
-    await page.goto("/")
-    await expect(page).not.toHaveURL(/\/login/)
+    await page.getByLabel("Work email").fill(email)
+    await page.getByLabel("Password").fill(password)
+    await page.getByRole("button", { name: "Sign in" }).click()
+    await page.getByTestId("two-factor-title").waitFor({ timeout: 20_000 })
+    test.skip((await page.getByTestId("two-factor-title").innerText()) === "Enter your code", "This account already has two-factor set up.")
+    await expect(page.getByRole("button", { name: /Email code/ })).toBeVisible()
+    await expect(page.getByRole("button", { name: /Authenticator app/ })).toBeVisible()
   })
 })

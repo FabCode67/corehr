@@ -495,6 +495,17 @@ model Employee {
   /// see AuthController's accept-terms endpoint.
   termsAcceptedAt            DateTime?
 
+  // --- Two-factor authentication -------------------------------------------
+  /// Null until the employee finishes 2FA setup at their next sign-in.
+  twoFactorMethod         TwoFactorMethod?
+  /// AES-256-GCM encrypted TOTP secret (authenticator-app method only). Omitted from every query by default.
+  twoFactorSecret         String?
+  /// Last accepted TOTP time-step, so a code can't be used twice.
+  twoFactorLastStep       Int?
+  twoFactorFailedAttempts Int              @default(0)
+  twoFactorLockedUntil    DateTime?
+  twoFactorEnabledAt      DateTime?
+
   // --- Professional Profile module ("About" section) ----------------------
   // Free text, self-service, no verification (unlike Education/Certification
   // below) — same trust level as a LinkedIn "About" blurb.
@@ -4545,4 +4556,44 @@ model RiskRegisterEntry {
   @@index([status])
   @@index([departmentId])
   @@map("risk_register_entries")
+}
+
+enum TwoFactorMethod {
+  EMAIL
+  TOTP
+}
+
+enum TwoFactorPurpose {
+  EMAIL_LOGIN
+  EMAIL_SETUP
+  TOTP_SETUP
+}
+
+/// A pending one-time email code, or a TOTP secret waiting to be confirmed during setup.
+model TwoFactorChallenge {
+  id             String           @id @default(cuid())
+  employeeNumber String
+  purpose        TwoFactorPurpose
+  /// sha256 of the 6-digit email code.
+  codeHash       String?
+  /// Encrypted TOTP secret for TOTP_SETUP.
+  secretEnc      String?
+  expiresAt      DateTime
+  createdAt      DateTime         @default(now())
+
+  @@unique([employeeNumber, purpose])
+  @@map("two_factor_challenges")
+}
+
+/// Security-relevant admin actions (for example resetting someone's 2FA).
+model SecurityAuditLog {
+  id             String   @id @default(cuid())
+  employeeNumber String
+  action         String
+  performedById  String
+  createdAt      DateTime @default(now())
+
+  @@index([employeeNumber])
+  @@index([createdAt])
+  @@map("security_audit_logs")
 }

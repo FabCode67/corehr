@@ -24,6 +24,7 @@ describe("Auth and portal roles (e2e)", () => {
   })
 
   afterAll(async () => {
+    delete process.env.TWO_FACTOR_REQUIRED
     await app.close()
   })
 
@@ -43,7 +44,22 @@ describe("Auth and portal roles (e2e)", () => {
     await request(app.getHttpServer()).post("/api/auth/login").send({ email: "not-an-email" }).expect(400)
   })
 
-  it("logs the seeded HR admin in and returns an access token", async () => {
+  it("with two-factor on, a correct password does NOT give a session", async () => {
+    delete process.env.TWO_FACTOR_REQUIRED
+    const res = await request(app.getHttpServer()).post("/api/auth/login").send({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }).expect(201)
+    expect(res.body.accessToken).toBeUndefined()
+    // Either the account still has to set 2FA up, or it must enter a code.
+    expect(res.body.twoFactorSetupRequired === true || res.body.twoFactorRequired === true).toBe(true)
+  })
+
+  it("rejects forged two-factor tokens", async () => {
+    await request(app.getHttpServer()).post("/api/auth/2fa/verify").send({ challengeToken: "forged", code: "123456" }).expect(401)
+    await request(app.getHttpServer()).post("/api/auth/2fa/setup/start").send({ setupToken: "forged", method: "EMAIL" }).expect(401)
+    await request(app.getHttpServer()).post("/api/auth/2fa/verify").send({ challengeToken: "forged", code: "abc" }).expect(400)
+  })
+
+  it("logs the seeded HR admin in and returns an access token (two-factor switched off for this test)", async () => {
+    process.env.TWO_FACTOR_REQUIRED = "false"
     const res = await request(app.getHttpServer()).post("/api/auth/login").send({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }).expect(201)
     expect(typeof res.body.accessToken).toBe("string")
     token = res.body.accessToken
