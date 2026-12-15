@@ -10,11 +10,22 @@ export async function middleware(request: NextRequest) {
   const isStaffRoute = pathname.startsWith(STAFF_PREFIX)
   const isAdminRoute = pathname.startsWith(ADMIN_PREFIX)
 
+  const session = await decodeSession(request.cookies.get(SESSION_COOKIE)?.value)
+
+  // The site opens on the login page: "/" never shows the landing page.
+  // Signed-out visitors go to /login; signed-in users go to their portal.
+  // A signed-in user also never sees /login again.
+  if (pathname === "/" || pathname === "/login") {
+    if (!session) {
+      return pathname === "/" ? NextResponse.redirect(new URL("/login", request.url)) : NextResponse.next()
+    }
+    const home = session.mustChangePassword ? "/change-password" : session.role === "admin" ? "/admin" : "/staff"
+    return NextResponse.redirect(new URL(home, request.url))
+  }
+
   if (!isStaffRoute && !isAdminRoute) {
     return NextResponse.next()
   }
-
-  const session = await decodeSession(request.cookies.get(SESSION_COOKIE)?.value)
 
   if (!session) {
     const loginUrl = new URL("/login", request.url)
@@ -39,5 +50,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/staff/:path*", "/admin/:path*"],
+  matcher: ["/", "/login", "/staff/:path*", "/admin/:path*"],
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useActionState, useEffect } from "react"
+import { useActionState, useEffect, useState } from "react"
 
 import { NexaLogo } from "@/components/brand/nexa-logo"
 import { Button } from "@/components/ui/button"
@@ -22,6 +22,10 @@ const initialState: LoginState = {}
 
 export default function LoginPage() {
   const [state, formAction, pending] = useActionState(login, initialState)
+  const [idle, setIdle] = useState(false)
+  useEffect(() => {
+    setIdle(new URLSearchParams(window.location.search).get("reason") === "idle")
+  }, [])
 
   // A full navigation (not router.push) on purpose: by now the Set-Cookie
   // from the login action's response has actually landed in the browser,
@@ -85,6 +89,12 @@ export default function LoginPage() {
                 </Link>
               </div>
 
+              {idle && !state?.error ? (
+                <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+                  You were signed out after an hour of inactivity. Please sign in again.
+                </p>
+              ) : null}
+
               {state?.error ? (
                 <p role="alert" className="text-sm text-destructive">
                   {state.error}
@@ -96,12 +106,6 @@ export default function LoginPage() {
               <Button type="submit" className="w-full" disabled={pending || Boolean(state?.redirectTo)}>
                 {pending || state?.redirectTo ? "Signing in…" : "Sign in"}
               </Button>
-              <Link
-                href="/"
-                className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-              >
-                Back to homepage
-              </Link>
             </CardFooter>
           </form>
         </div>

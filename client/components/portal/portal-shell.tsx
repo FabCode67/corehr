@@ -11,6 +11,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { cn } from "@/lib/utils"
 import type { SessionUser } from "@/lib/session"
 
+import { IdleLogout } from "./idle-logout"
 import { NotificationBell } from "./notification-bell"
 
 export interface PortalNavChild {
@@ -72,6 +73,7 @@ export function PortalShell({
 
   return (
     <div className="relative flex min-h-svh bg-muted/30">
+      <IdleLogout />
       {/* Same brand background used on login/change-password/landing —
        *  kept very low-opacity here since this sits behind data-dense
        *  dashboard content, not a hero. -z-10 (not DOM order) is what keeps

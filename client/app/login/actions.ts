@@ -86,3 +86,10 @@ export async function logout() {
   cookieStore.delete(SESSION_COOKIE)
   redirect("/login")
 }
+
+/** Signs the user out after an hour of inactivity (see components/portal/idle-logout.tsx). */
+export async function idleLogout() {
+  const cookieStore = await cookies()
+  cookieStore.delete(SESSION_COOKIE)
+  redirect("/login?reason=idle")
+}
