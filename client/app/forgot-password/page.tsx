@@ -26,7 +26,7 @@ export default function ForgotPasswordPage() {
         <div className="flex flex-col gap-6 py-6">
           <CardHeader>
             <div className="mb-3">
-              <NexaLogo variant="wordmark" className="h-12" />
+              <Link href="/login" aria-label="Back to sign in"><NexaLogo variant="wordmark" className="h-12" /></Link>
             </div>
             <CardTitle className="text-xl">Forgot password</CardTitle>
             <CardDescription>Enter your work email and we&apos;ll send you a link to reset your password.</CardDescription>

@@ -90,13 +90,17 @@ export function PortalShell({
         }}
       />
       <aside className="hidden w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
-        <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-5">
+        <Link
+          href={user.role === "admin" ? "/admin" : "/staff"}
+          aria-label="Go to home"
+          className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-5"
+        >
           <NexaLogo variant="mark" className="h-9 shrink-0" />
           <div className="min-w-0 leading-tight">
             <p className="truncate text-base font-bold tracking-wide">NEXA</p>
             <p className="truncate text-xs text-muted-foreground">{portalLabel}</p>
           </div>
-        </div>
+        </Link>
 
         {/* Admins have two portals — this bank-wide Admin Portal and their
          *  own self-service Staff Portal (same as any employee's "My

@@ -26,7 +26,7 @@ export function ResetForm({ token }: { token: string }) {
         <div className="flex flex-col gap-6 py-6">
           <CardHeader>
             <div className="mb-3">
-              <NexaLogo variant="wordmark" className="h-12" />
+              <Link href="/login" aria-label="Back to sign in"><NexaLogo variant="wordmark" className="h-12" /></Link>
             </div>
             <CardTitle className="text-xl">Set a new password</CardTitle>
             <CardDescription>Choose a password of at least 8 characters.</CardDescription>
