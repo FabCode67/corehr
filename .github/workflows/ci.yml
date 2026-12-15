@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  # Throwaway values for the CI database and secrets. Never use real ones here.
+  DATABASE_URL: postgresql://nexa:nexa@localhost:5432/nexa_test
+  DIRECT_URL: postgresql://nexa:nexa@localhost:5432/nexa_test
+  JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+  SEED_HR_HEAD_PHONE: "0780000000"
+  SEED_HR_HEAD_NATIONAL_ID: "1199000000000000"
+  SEED_HR_HEAD_DATE_OF_BIRTH: "1990-01-01"
+  SEED_HR_HEAD_EMAIL: ci-admin@example.com
+  SEED_HR_HEAD_PASSWORD: Staff@123
+
+jobs:
+  server:
+    name: Server — typecheck, unit tests, e2e API tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexa
+          POSTGRES_PASSWORD: nexa
+          POSTGRES_DB: nexa_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexa -d nexa_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test -- --ci
+      - name: Apply migrations to the test database
+        run: npx prisma migrate deploy
+      - name: Seed the test database
+        run: npx prisma db seed
+      - name: E2E API tests
+        run: npm run test:e2e
+      - name: Build
+        run: npm run build
+      - name: Dependency audit (production, high severity)
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+  client:
+    name: Client — typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+        env:
+          API_URL: http://localhost:4000
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+      - name: Dependency audit (production, high severity)
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+  browser:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+    needs: [server, client]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexa
+          POSTGRES_PASSWORD: nexa
+          POSTGRES_DB: nexa_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexa -d nexa_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Start the API
+        working-directory: server
+        env:
+          PORT: "4000"
+          CORS_ORIGIN: http://localhost:3000
+          CLIENT_APP_URL: http://localhost:3000
+        run: |
+          npm ci
+          npx prisma generate
+          npx prisma migrate deploy
+          npx prisma db seed
+          npm run build
+          nohup node dist/main > ../api.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4000/api/docs && break || sleep 2; done
+
+      - name: Start the web app
+        working-directory: client
+        env:
+          API_URL: http://localhost:4000
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+        run: |
+          npm ci
+          npm run build
+          nohup npm start > ../web.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:3000/login && break || sleep 2; done
+
+      - name: Install browser and run tests
+        working-directory: client
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --project=chromium
+
+      - name: Upload report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-output
+          path: |
+            client/playwright-report
+            client/test-results
+            api.log
+            web.log
+          if-no-files-found: ignore
