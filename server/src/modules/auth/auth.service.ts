@@ -91,7 +91,7 @@ export class AuthService {
     email: string
     isAdmin: boolean
     mustChangePassword: boolean
-    position?: { title: string; department: { name: string }; level?: { code: string; name: string } | null } | null
+    position?: { title: string; department: { name: string }; level?: { code: string | null; name: string } | null } | null
     branch?: { name: string } | null
   }) {
     const portalRoles = await this.prisma.employeeRole.findMany({ where: { employeeNumber: employee.employeeNumber }, select: { role: true } })
