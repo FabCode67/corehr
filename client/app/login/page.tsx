@@ -96,7 +96,7 @@ export default function LoginPage() {
               ) : null}
 
               {state?.error ? (
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" data-testid="login-error" className="text-sm text-destructive">
                   {state.error}
                 </p>
               ) : null}

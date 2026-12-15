@@ -125,7 +125,8 @@ jobs:
           npx prisma db seed
           npm run build
           nohup node dist/main > ../api.log 2>&1 &
-          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:4000/api/docs && break || sleep 2; done
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:4000/api/docs && exit 0 || sleep 2; done
+          echo "API did not start"; tail -50 ../api.log; exit 1
 
       - name: Start the web app
         working-directory: client
@@ -136,7 +137,12 @@ jobs:
           npm ci
           npm run build
           nohup npm start > ../web.log 2>&1 &
-          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:3000/login && break || sleep 2; done
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3000/login && exit 0 || sleep 2; done
+          echo "Web app did not start"; tail -50 ../web.log; exit 1
+      - name: Check the web app can reach the API
+        run: |
+          curl -s -o /dev/null -w "API login endpoint (expect 401): %{http_code}\n" -X POST http://localhost:4000/api/auth/login -H "Content-Type: application/json" -d '{"email":"x@x.com","password":"x"}'
+          curl -s -o /dev/null -w "Seeded admin login (expect 201): %{http_code}\n" -X POST http://localhost:4000/api/auth/login -H "Content-Type: application/json" -d "{\"email\":\"$SEED_HR_HEAD_EMAIL\",\"password\":\"$SEED_HR_HEAD_PASSWORD\"}"
 
       - name: Install browser and run tests
         working-directory: client
