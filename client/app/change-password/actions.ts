@@ -3,7 +3,7 @@
 import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 
-import { acceptTermsRequest, changePasswordRequest, loginRequest } from "@/lib/api/auth"
+import { acceptTermsRequest, changePasswordRequest, refreshSessionRequest } from "@/lib/api/auth"
 import { ApiError } from "@/lib/api/client"
 import { decodeSession, SESSION_COOKIE } from "@/lib/session"
 
@@ -57,7 +57,7 @@ export async function completeFirstLogin(
   try {
     await changePasswordRequest(session.employeeId, currentPassword, newPassword)
     await acceptTermsRequest(session.employeeId)
-    ;({ accessToken } = await loginRequest(session.email, newPassword))
+    ;({ accessToken } = await refreshSessionRequest())
   } catch (error) {
     return { error: error instanceof ApiError ? error.message : "Failed to complete setup. Please try again." }
   }

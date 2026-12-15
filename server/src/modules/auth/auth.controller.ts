@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from "@nestjs/common"
+import { Body, Controller, Post, Req } from "@nestjs/common"
 import { ApiTags } from "@nestjs/swagger"
 import { Throttle } from "@nestjs/throttler"
 
@@ -76,6 +76,16 @@ export class AuthController {
   @Post("change-password")
   changePassword(@Body() dto: ChangePasswordDto) {
     return this.authService.changePassword(dto)
+  }
+
+  /**
+   * Re-issues the signed-in user's session token with their current details (for example
+   * after they change their temporary password). Needs a valid session already, so it never
+   * bypasses the password or two-factor step.
+   */
+  @Post("refresh-session")
+  refreshSession(@Req() req: { user: { employeeId: string } }) {
+    return this.authService.completeTwoFactorLogin(req.user.employeeId)
   }
 
   @Post("accept-terms")

@@ -58,6 +58,11 @@ export function twoFactorSetupConfirmRequest(setupToken: string, method: "EMAIL"
   return apiFetch<SessionResponse>("/auth/2fa/setup/confirm", { method: "POST", body: JSON.stringify({ setupToken, method, code }) })
 }
 
+/** Fresh token for the CURRENT session (needs the session cookie). Used after changing the temporary password. */
+export function refreshSessionRequest() {
+  return apiFetch<SessionResponse>("/auth/refresh-session", { method: "POST" })
+}
+
 export function changePasswordRequest(employeeId: string, currentPassword: string, newPassword: string) {
   return apiFetch<{ success: boolean }>("/auth/change-password", {
     method: "POST",
