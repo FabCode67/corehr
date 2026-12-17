@@ -4,7 +4,6 @@ import { Suspense } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { formatEnumLabel } from "@/lib/api/employee-utils"
 import { executiveDashboardPdfUrl } from "@/lib/api/export-urls"
-import { fetchExecutiveDashboardOverview } from "@/lib/api/executive-dashboard"
 import {
   fetchAttritionRate,
   fetchAverageAge,
@@ -30,10 +29,7 @@ import {
   ExitTrendChart,
   HiringExitTrendChart,
 } from "./charts"
-import { ExecutiveSummarySection } from "./executive-summary"
 import { KpiCards } from "./kpi-cards"
-
-const CONTRACT_EXPIRY_WINDOW_DAYS = 90
 
 /** Where the analytics that used to be on this page now live. */
 const MORE_ANALYTICS = [
@@ -70,9 +66,17 @@ export default async function HrAnalyticsPage({ searchParams }: { searchParams: 
           <h1 className="text-2xl font-semibold text-foreground">HR Analytics Dashboard</h1>
           <p className="text-sm text-muted-foreground">Real-time workforce statistics, trends, and organizational insights.</p>
         </div>
-        <Link href="/admin/reports" className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-xs font-medium text-foreground hover:bg-muted">
-          Reports &amp; exports →
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={executiveDashboardPdfUrl(actingEmployeeId)}
+            className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            Export Executive Summary PDF
+          </a>
+          <Link href="/admin/reports" className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-xs font-medium text-foreground hover:bg-muted">
+            Reports &amp; exports →
+          </Link>
+        </div>
       </div>
 
       <Suspense fallback={<SectionSkeleton height="h-48" />}>
@@ -90,10 +94,6 @@ export default async function HrAnalyticsPage({ searchParams }: { searchParams: 
       </div>
       <Suspense fallback={<SectionSkeleton height="h-40" />}>
         <KeyMetricsSection {...section} />
-      </Suspense>
-
-      <Suspense fallback={<SectionSkeleton height="h-40" />}>
-        <ExecutiveSection actingEmployeeId={actingEmployeeId} />
       </Suspense>
 
       <div>
@@ -193,20 +193,6 @@ async function KeyMetricsSection({ filters, actingEmployeeId }: SectionProps) {
       voluntaryExits={exitSummary.data.byReason.find((r) => r.key === "RESIGNATION")?.count ?? 0}
       positionFillRate={positionFillRate.data}
       leaveUtilization={leaveUtilization.data}
-    />
-  )
-}
-
-async function ExecutiveSection({ actingEmployeeId }: { actingEmployeeId: string }) {
-  const overview = await fetchExecutiveDashboardOverview(actingEmployeeId)
-  if (!overview.ok) return <ErrorCard message={overview.error} />
-
-  return (
-    <ExecutiveSummarySection
-      overview={overview.data}
-      pdfUrl={executiveDashboardPdfUrl(actingEmployeeId)}
-      contractsExpiringCount={overview.data.employees.contractsExpiringNext90Days}
-      contractsExpiringWindowDays={CONTRACT_EXPIRY_WINDOW_DAYS}
     />
   )
 }
