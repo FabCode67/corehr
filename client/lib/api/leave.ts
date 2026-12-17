@@ -254,6 +254,8 @@ export interface MonthlyTrend {
   month: number
   days: number
   requests: number
+  /** Days per leave type that month (optional so older API builds still type-check). */
+  byType?: { leaveTypeId: string; leaveTypeName: string; days: number }[]
 }
 
 export interface TypeDistributionEntry {

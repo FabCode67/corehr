@@ -24,7 +24,9 @@ export class LeaveAnalyticsController {
       functionId: query.functionId,
       branchId: query.branchId,
       employeeId: query.employeeId,
-      year: query.year ? Number(query.year) : undefined,
+      // Ignore anything that isn't a plausible year rather than passing NaN
+      // into the date range (which made every panel fail).
+      year: query.year && /^\d{4}$/.test(query.year) ? Number(query.year) : undefined,
     }
   }
 

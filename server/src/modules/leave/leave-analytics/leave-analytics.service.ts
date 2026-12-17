@@ -123,21 +123,27 @@ export class LeaveAnalyticsService {
     return Array.from(totals.values())
   }
 
+  /** Approved leave per month (by start date), with a per-leave-type
+   *  breakdown so the dashboard can show what drives each month. */
   async monthlyTrends(filters: AnalyticsFilters) {
     const requests = await this.approvedRequests(filters)
     const months = Array.from({ length: 12 }, (_, index) => ({
       month: index + 1,
       days: 0,
       requests: 0,
+      byType: new Map<string, { leaveTypeId: string; leaveTypeName: string; days: number }>(),
     }))
 
     for (const request of requests) {
-      const monthIndex = request.startDate.getUTCMonth()
-      months[monthIndex].days += request.numberOfDays
-      months[monthIndex].requests += 1
+      const month = months[request.startDate.getUTCMonth()]
+      month.days += request.numberOfDays
+      month.requests += 1
+      const entry = month.byType.get(request.leaveType.id) ?? { leaveTypeId: request.leaveType.id, leaveTypeName: request.leaveType.name, days: 0 }
+      entry.days += request.numberOfDays
+      month.byType.set(request.leaveType.id, entry)
     }
 
-    return months
+    return months.map((m) => ({ ...m, byType: Array.from(m.byType.values()) }))
   }
 
   async typeDistribution(filters: AnalyticsFilters) {
