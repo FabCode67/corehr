@@ -1,7 +1,8 @@
 import { Injectable } from "@nestjs/common"
-import { ContractType } from "@prisma/client"
+import { ContractType, Prisma } from "@prisma/client"
 
 import { PrismaService } from "../../prisma/prisma.service"
+import { resolveLeaveEntitlementCategory } from "../leave/leave-balances/leave-entitlement.util"
 
 import {
   buildEmployeeDimensionWhere,
@@ -349,59 +350,135 @@ export class HrAnalyticsService {
    *  from LeaveBalance (LeaveAnalyticsService doesn't expose entitlement
    *  totals, only days-taken aggregates, so this is computed independently
    *  rather than bolted onto that service). */
+  /**
+   * Annual-leave utilization for every employee in scope — not just those
+   * who happen to have a LeaveBalance row.
+   *
+   * Balance rows are created lazily (on employee create/update, a visit to
+   * their Leave page, or a request), and rows written outside that flow
+   * (seed/imports) can carry a stale 0 entitlement. Summing rows therefore
+   * undercounted both sides of this card. Instead:
+   *
+   * - Population: employees matching the filters who were employed at some
+   *   point in the year (started by its end, not exited before its start).
+   * - Entitlement: the HR-configured LeaveEntitlementRule for each person's
+   *   category (same rule LeaveBalancesService applies, via the shared
+   *   resolveLeaveEntitlementCategory()), plus carried-forward and
+   *   adjustment days from their balance row when one exists. Not prorated
+   *   for mid-year joiners/leavers — same as the balances themselves.
+   * - Taken: approved/completed Annual-category leave requests starting in
+   *   the year — the requests are the source of truth; the balance's
+   *   takenDays counter is derived from them. (Like the balances, a request
+   *   spanning New Year counts toward its start year.)
+   */
   async leaveUtilizationSummary(filters: HrAnalyticsFilters) {
     // Balances are yearly, so a month/quarter/range maps to the year it falls in.
     const year = resolveReferenceYear(filters)
+    const yearStart = new Date(Date.UTC(year, 0, 1))
+    const yearEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999))
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
 
+    const employedInYear: Prisma.EmployeeWhereInput = {
+      AND: [
+        dimensionWhere,
+        { OR: [{ employmentStartDate: null }, { employmentStartDate: { lte: yearEnd } }] },
+        { OR: [{ employmentStatus: "ACTIVE", exitDate: null }, { exitDate: { gte: yearStart } }] },
+      ],
+    }
+
     // "On leave right now" — same APPROVED + startDate<=today<=endDate rule
-    // as LeaveAnalyticsService.currentlyOnLeave(), computed independently
-    // here (rather than injecting that service) since this method already
-    // owns its own employee scoping via dimensionWhere and this is a single
-    // count, not worth a cross-module dependency for.
+    // as LeaveAnalyticsService.currentlyOnLeave(), scoped by dimensionWhere.
     const today = new Date()
     today.setUTCHours(0, 0, 0, 0)
-    const currentlyOnLeaveCount = await this.prisma.leaveRequest.count({
-      where: { status: "APPROVED", startDate: { lte: today }, endDate: { gte: today }, employee: dimensionWhere },
-    })
 
-    const balances = await this.prisma.leaveBalance.findMany({
-      where: { year, employee: dimensionWhere, leaveType: { category: "ANNUAL" } },
-      select: {
-        entitledDays: true,
-        carriedForwardDays: true,
-        adjustmentDays: true,
-        takenDays: true,
-        employeeId: true,
-        employee: { select: { branchId: true, branch: { select: { name: true } }, position: { select: { departmentId: true, department: { select: { name: true } } } } } },
-      },
-    })
+    const [currentlyOnLeaveCount, employees, annualTypes] = await Promise.all([
+      this.prisma.leaveRequest.count({
+        where: { status: "APPROVED", startDate: { lte: today }, endDate: { gte: today }, employee: dimensionWhere },
+      }),
+      this.prisma.employee.findMany({
+        where: employedInYear,
+        select: {
+          employeeNumber: true,
+          gender: true,
+          contractType: true,
+          branchId: true,
+          branch: { select: { name: true } },
+          position: { select: { departmentId: true, department: { select: { name: true } }, level: { select: { code: true } } } },
+        },
+      }),
+      this.prisma.leaveType.findMany({
+        where: { category: "ANNUAL", isActive: true },
+        select: { id: true, genderRestriction: true, entitlementRules: { select: { employeeCategory: true, days: true } } },
+      }),
+    ])
 
-    const totalEntitlement = balances.reduce((s, b) => s + b.entitledDays + b.carriedForwardDays + b.adjustmentDays, 0)
-    const totalTaken = balances.reduce((s, b) => s + b.takenDays, 0)
-    const totalRemaining = totalEntitlement - totalTaken
-    const utilizationPercent = totalEntitlement === 0 ? 0 : round1((totalTaken / totalEntitlement) * 100)
+    const employeeIds = employees.map((e) => e.employeeNumber)
+    const annualTypeIds = annualTypes.map((t) => t.id)
+
+    const [balances, takenByEmployee] = await Promise.all([
+      employeeIds.length && annualTypeIds.length
+        ? this.prisma.leaveBalance.findMany({
+            where: { year, employeeId: { in: employeeIds }, leaveTypeId: { in: annualTypeIds } },
+            select: { employeeId: true, carriedForwardDays: true, adjustmentDays: true },
+          })
+        : Promise.resolve([]),
+      employeeIds.length
+        ? this.prisma.leaveRequest.groupBy({
+            by: ["employeeId"],
+            where: {
+              employeeId: { in: employeeIds },
+              status: { in: ["APPROVED", "COMPLETED"] },
+              startDate: { gte: yearStart, lte: yearEnd },
+              leaveType: { category: "ANNUAL" },
+            },
+            _sum: { numberOfDays: true },
+          })
+        : Promise.resolve([]),
+    ])
+
+    const extraByEmployee = new Map<string, number>()
+    for (const b of balances) {
+      extraByEmployee.set(b.employeeId, (extraByEmployee.get(b.employeeId) ?? 0) + b.carriedForwardDays + b.adjustmentDays)
+    }
+    const takenMap = new Map(takenByEmployee.map((r) => [r.employeeId, r._sum.numberOfDays ?? 0]))
 
     const byDept = new Map<string, { name: string; entitlement: number; taken: number }>()
     const byBranch = new Map<string, { name: string; entitlement: number; taken: number }>()
-    for (const b of balances) {
-      const entitlement = b.entitledDays + b.carriedForwardDays + b.adjustmentDays
-      const dept = b.employee.position?.department
-      if (dept) {
-        const key = b.employee.position!.departmentId!
-        const entry = byDept.get(key) ?? { name: dept.name, entitlement: 0, taken: 0 }
-        entry.entitlement += entitlement
-        entry.taken += b.takenDays
-        byDept.set(key, entry)
+    let totalEntitlement = 0
+    let totalTaken = 0
+    let employeesWithoutEntitlementRule = 0
+
+    for (const e of employees) {
+      const category = resolveLeaveEntitlementCategory(e.contractType, e.position?.level?.code ?? null)
+      let ruleDays = 0
+      for (const type of annualTypes) {
+        if (type.genderRestriction && type.genderRestriction !== e.gender) continue
+        ruleDays += (category ? type.entitlementRules.find((r) => r.employeeCategory === category)?.days : undefined) ?? 0
       }
-      if (b.employee.branch) {
-        const key = b.employee.branchId!
-        const entry = byBranch.get(key) ?? { name: b.employee.branch.name, entitlement: 0, taken: 0 }
+      if (ruleDays === 0) employeesWithoutEntitlementRule++
+
+      const entitlement = ruleDays + (extraByEmployee.get(e.employeeNumber) ?? 0)
+      const taken = takenMap.get(e.employeeNumber) ?? 0
+      totalEntitlement += entitlement
+      totalTaken += taken
+
+      const dept = e.position?.department
+      if (dept && e.position?.departmentId) {
+        const entry = byDept.get(e.position.departmentId) ?? { name: dept.name, entitlement: 0, taken: 0 }
         entry.entitlement += entitlement
-        entry.taken += b.takenDays
-        byBranch.set(key, entry)
+        entry.taken += taken
+        byDept.set(e.position.departmentId, entry)
+      }
+      if (e.branch && e.branchId) {
+        const entry = byBranch.get(e.branchId) ?? { name: e.branch.name, entitlement: 0, taken: 0 }
+        entry.entitlement += entitlement
+        entry.taken += taken
+        byBranch.set(e.branchId, entry)
       }
     }
+
+    const totalRemaining = totalEntitlement - totalTaken
+    const utilizationPercent = totalEntitlement === 0 ? 0 : round1((totalTaken / totalEntitlement) * 100)
 
     const toRows = (m: Map<string, { name: string; entitlement: number; taken: number }>, idKey: string) =>
       Array.from(m.entries()).map(([id, v]) => ({
@@ -413,11 +490,16 @@ export class HrAnalyticsService {
       }))
 
     return {
+      year,
       totalEntitlement,
       totalTaken,
       totalRemaining,
       utilizationPercent,
       currentlyOnLeaveCount,
+      employeeCount: employees.length,
+      /** Employees with no matching Annual Leave rule (usually no contract
+       *  type set) — they count with 0 entitled days. */
+      employeesWithoutEntitlementRule,
       byDepartment: toRows(byDept, "departmentId"),
       byBranch: toRows(byBranch, "branchId"),
     }

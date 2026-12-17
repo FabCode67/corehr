@@ -7,6 +7,7 @@ import { EmailService } from "../../email/email.service"
 import { NotificationsService } from "../notifications/notifications.service"
 
 import { AdjustBalanceDto } from "./dto/adjust-balance.dto"
+import { resolveLeaveEntitlementCategory } from "./leave-entitlement.util"
 
 // Carry-forward-expiring notifications fire whenever getSummary() is called
 // within this window of the expiry date — see that method's doc comment
@@ -370,24 +371,7 @@ export class LeaveBalancesService {
     return { fromYear, toYear, employeesAffected: results.length, results }
   }
 
-  private resolveEntitlementCategory(
-    contractType: ContractType | null,
-    positionLevelCode: string | null
-  ): LeaveEntitlementCategory | null {
-    if (positionLevelCode === "E1") {
-      return LeaveEntitlementCategory.MANAGING_DIRECTOR
-    }
-    switch (contractType) {
-      case "PERMANENT":
-        return LeaveEntitlementCategory.PERMANENT
-      case "TEMPORARY":
-        return LeaveEntitlementCategory.TEMPORARY
-      case "GRADUATE_TRAINEE":
-        return LeaveEntitlementCategory.GRADUATE_TRAINEE
-      case "INTERN":
-        return LeaveEntitlementCategory.INTERN
-      default:
-        return null
-    }
+  private resolveEntitlementCategory(contractType: ContractType | null, positionLevelCode: string | null): LeaveEntitlementCategory | null {
+    return resolveLeaveEntitlementCategory(contractType, positionLevelCode)
   }
 }
