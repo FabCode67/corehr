@@ -1,4 +1,15 @@
-import { ContractType, LeaveEntitlementCategory } from "@prisma/client"
+import { ContractType, LeaveCategory, LeaveEntitlementCategory } from "@prisma/client"
+
+/**
+ * A leave type with no yearly cap: any non-Annual type whose
+ * maxDaysPerYear is left empty (e.g. Sick, Compassionate, Study leave).
+ * Such types are never blocked for "insufficient balance" and never raise
+ * low-balance alerts; the balance row still tracks days taken/pending.
+ * Annual leave always has an entitlement (from LeaveEntitlementRule).
+ */
+export function isUnlimitedLeaveType(leaveType: { category: LeaveCategory; maxDaysPerYear: number | null }): boolean {
+  return leaveType.category !== "ANNUAL" && leaveType.maxDaysPerYear == null
+}
 
 /**
  * Which LeaveEntitlementRule category an employee falls under for Annual

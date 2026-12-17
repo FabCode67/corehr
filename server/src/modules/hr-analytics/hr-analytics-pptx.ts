@@ -98,6 +98,12 @@ export function pct(part: number, whole: number): number {
 /** Folds parts beyond `maxSlices` into "Other" and assigns each kept part a
  *  stable palette color by its position in `colorOrder` (falls back to
  *  alphabetical key order), so a part keeps its color across filters. */
+/** Palette color for a stable key, by its position in `colorOrder`. */
+export function colorFor(key: string, colorOrder: readonly string[], fallbackIndex = 0): string {
+  const i = colorOrder.indexOf(key)
+  return DECK.palette[(i === -1 ? colorOrder.length + fallbackIndex : i) % DECK.palette.length]
+}
+
 export function foldParts(rows: PartRow[], opts: { maxSlices?: number; colorOrder?: readonly string[] } = {}) {
   const maxSlices = opts.maxSlices ?? 6
   const positive = rows.map((r) => ({ ...r, value: num(r.value) })).filter((r) => r.value > 0)
@@ -384,6 +390,38 @@ export class HrDeck {
     )
   }
 
+  /** Columns stacked by series (e.g. leave days per month by leave type)
+   *  with a reference line (e.g. the monthly average) on the same axis. */
+  stackedColumnsWithLine(
+    slide: PptxGenJS.Slide,
+    box: Box,
+    labels: string[],
+    series: { name: string; values: number[]; color: string }[],
+    line: { name: string; values: number[]; color: string }
+  ) {
+    const safeLabels = labels.map((l) => clean(l, 16))
+    const bars = series
+      .map((s) => ({ name: clean(s.name, 40), labels: safeLabels, values: s.values.map(num), color: s.color }))
+      .filter((s) => s.values.some((v) => v !== 0))
+    if (bars.length === 0) return this.noData(slide, box)
+    const comboOptions: PptxGenJS.IChartOpts = { ...this.axisStyle(box), valAxisMinVal: 0, showLegend: true, legendPos: "b", legendFontSize: 10, legendColor: DECK.colors.muted }
+    slide.addChart(
+      [
+        {
+          type: this.pptx.ChartType.bar,
+          data: bars.map(({ name, labels: l, values }) => ({ name, labels: l, values })),
+          options: { barDir: "col", barGrouping: "stacked", barGapWidthPct: 55, chartColors: bars.map((b) => b.color) },
+        },
+        {
+          type: this.pptx.ChartType.line,
+          data: [{ name: clean(line.name), labels: safeLabels, values: line.values.map(num) }],
+          options: { chartColors: [line.color], lineSize: 2, lineDash: "dash", lineDataSymbol: "none" },
+        },
+      ],
+      comboOptions as unknown as PptxGenJS.OptsChartData[]
+    )
+  }
+
   /** Two or more lines over ordered categories (e.g. actual vs expected). */
   lines(slide: PptxGenJS.Slide, box: Box, labels: string[], series: { name: string; values: number[]; color: string }[], opts: { unit?: "%" } = {}) {
     const safeLabels = labels.map((l) => clean(l, 24))
@@ -514,11 +552,13 @@ export class HrDeck {
 
   /** Styled two-or-more column table with a navy header row. */
   table(slide: PptxGenJS.Slide, box: Box, header: string[], rows: (string | number)[][], colW?: number[]) {
-    const head = header.map((h) => ({ text: clean(h), options: { bold: true, color: DECK.colors.white, fill: { color: DECK.colors.navy } } }))
+    const numericCol = header.map((_, j) => j > 0 && rows.length > 0 && rows.every((r) => /^-?[\d.,]+%?$/.test(String(r[j] ?? "").trim())))
+    const head = header.map((h, j) => ({ text: clean(h), options: { bold: true, color: DECK.colors.white, fill: { color: DECK.colors.navy }, align: (numericCol[j] ? "right" : "left") as "left" | "right" } }))
     const body = rows.map((r, i) =>
       r.map((c, j) => ({
         text: clean(c),
-        options: { color: DECK.colors.text, fill: { color: i % 2 ? DECK.colors.panel : DECK.colors.white }, align: (j === 0 ? "left" : "right") as "left" | "right" },
+        // Numbers right-aligned so digits line up; text stays left.
+        options: { color: DECK.colors.text, fill: { color: i % 2 ? DECK.colors.panel : DECK.colors.white }, align: (numericCol[j] ? "right" : "left") as "left" | "right" },
       }))
     )
     slide.addTable([head, ...body], {

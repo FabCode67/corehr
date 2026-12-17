@@ -9,7 +9,7 @@
  * employee-utils.ts for the same pattern elsewhere in lib/api).
  */
 
-import type { LeaveCategory, LeaveEntitlementCategory, LeaveRequestStatus } from "./leave"
+import type { LeaveBalance, LeaveCategory, LeaveEntitlementCategory, LeaveRequestStatus } from "./leave"
 
 export const LEAVE_ENTITLEMENT_CATEGORIES: LeaveEntitlementCategory[] = [
   "PERMANENT",
@@ -50,3 +50,10 @@ export const MONTH_NAMES = [
   "November",
   "December",
 ]
+
+/** True when this balance's leave type has no yearly limit (non-Annual type
+ *  with no "max days per year"). Uses the API's flag, falling back to the
+ *  same rule for older API builds. */
+export function isUnlimitedBalance(balance: Pick<LeaveBalance, "unlimited" | "leaveType">): boolean {
+  return balance.unlimited ?? (balance.leaveType.category !== "ANNUAL" && balance.leaveType.maxDaysPerYear == null)
+}

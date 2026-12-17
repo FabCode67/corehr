@@ -97,8 +97,10 @@ export function LeaveTypeCard({ leaveType }: { leaveType: LeaveType }) {
               name="maxDaysPerYear"
               type="number"
               min={0}
+              placeholder="No limit"
               defaultValue={leaveType.maxDaysPerYear ?? undefined}
             />
+            <p className="text-xs text-muted-foreground">Leave blank for no yearly limit (e.g. Sick, Compassionate, Study leave).</p>
           </div>
         ) : null}
 

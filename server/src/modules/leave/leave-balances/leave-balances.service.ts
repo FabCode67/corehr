@@ -7,7 +7,7 @@ import { EmailService } from "../../email/email.service"
 import { NotificationsService } from "../notifications/notifications.service"
 
 import { AdjustBalanceDto } from "./dto/adjust-balance.dto"
-import { resolveLeaveEntitlementCategory } from "./leave-entitlement.util"
+import { isUnlimitedLeaveType, resolveLeaveEntitlementCategory } from "./leave-entitlement.util"
 
 // Carry-forward-expiring notifications fire whenever getSummary() is called
 // within this window of the expiry date — see that method's doc comment
@@ -185,13 +185,15 @@ export class LeaveBalancesService {
         }
 
         const effectiveCarriedForwardDays = carryForwardExpired ? 0 : balance.carriedForwardDays
+        const unlimited = isUnlimitedLeaveType(balance.leaveType)
 
         const remainingDays =
           balance.entitledDays + effectiveCarriedForwardDays + balance.adjustmentDays -
           balance.takenDays -
           balance.pendingDays
 
-        if (remainingDays > 0 && remainingDays <= LOW_BALANCE_THRESHOLD_DAYS) {
+        // No low-balance alert for leave types without a yearly limit.
+        if (!unlimited && remainingDays > 0 && remainingDays <= LOW_BALANCE_THRESHOLD_DAYS) {
           await this.notificationsService.create({
             recipientEmployeeId: employeeId,
             type: NotificationType.LOW_BALANCE,
@@ -222,6 +224,10 @@ export class LeaveBalancesService {
           carryForwardExpiresAt,
           carryForwardExpired,
           remainingDays,
+          /** True for types with no yearly limit — show "No limit", not remainingDays. */
+          unlimited,
+          /** Whether unused days of this type can carry into next year. */
+          carryForwardEnabled: Boolean(rule?.enabled),
         }
       })
     )

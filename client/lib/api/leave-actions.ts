@@ -252,9 +252,13 @@ export async function updateLeaveType(
           ? formData.get("affectsAnnualBalance") === "on"
           : undefined,
         genderRestriction: trimmedOrUndefined(formData.get("genderRestriction")) ?? null,
-        maxDaysPerYear: trimmedOrUndefined(formData.get("maxDaysPerYear"))
-          ? Number(formData.get("maxDaysPerYear"))
-          : undefined,
+        // Present but blank = no yearly limit (null); absent (Annual leave
+        // has no such field) = leave unchanged.
+        maxDaysPerYear: !formData.has("maxDaysPerYear")
+          ? undefined
+          : trimmedOrUndefined(formData.get("maxDaysPerYear"))
+            ? Number(formData.get("maxDaysPerYear"))
+            : null,
         requiresDocumentation: formData.has("requiresDocumentation")
           ? formData.get("requiresDocumentation") === "on"
           : undefined,

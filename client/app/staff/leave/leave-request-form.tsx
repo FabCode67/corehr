@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { searchEmployeesAction } from "@/lib/api/employees-actions"
 import { previewLeaveDays, type LeaveActionState } from "@/lib/api/leave-actions"
 import type { LeaveBalance } from "@/lib/api/leave"
+import { isUnlimitedBalance } from "@/lib/api/leave-utils"
 import { uploadFile } from "@/lib/api/uploads"
 
 interface LeaveRequestFormProps {
@@ -130,8 +131,9 @@ export function LeaveRequestForm({ balances, employeeId, action }: LeaveRequestF
     setAttachmentUrl(result.url)
   }
 
+  const selectedUnlimited = selectedBalance ? isUnlimitedBalance(selectedBalance) : false
   const insufficientBalance =
-    selectedBalance && preview ? preview.numberOfDays > selectedBalance.remainingDays : false
+    selectedBalance && preview && !selectedUnlimited ? preview.numberOfDays > selectedBalance.remainingDays : false
 
   return (
     <form action={formAction} className="flex flex-col gap-4">
@@ -157,7 +159,9 @@ export function LeaveRequestForm({ balances, employeeId, action }: LeaveRequestF
           </Select>
           {selectedBalance ? (
             <p className="text-xs text-muted-foreground">
-              {selectedBalance.remainingDays} day(s) remaining this year.
+              {selectedUnlimited
+                ? `No yearly limit · ${selectedBalance.takenDays} day(s) taken this year.`
+                : `${selectedBalance.remainingDays} day(s) remaining this year.`}
             </p>
           ) : null}
         </div>

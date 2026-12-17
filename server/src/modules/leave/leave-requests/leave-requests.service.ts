@@ -7,6 +7,7 @@ import { resolveDepartmentFilterIds } from "../../../common/department-hierarchy
 import { PrismaService } from "../../../prisma/prisma.service"
 import { EmailService } from "../../email/email.service"
 import { LeaveBalancesService } from "../leave-balances/leave-balances.service"
+import { isUnlimitedLeaveType } from "../leave-balances/leave-entitlement.util"
 import { LeaveCalendarService } from "../leave-policy/leave-calendar.service"
 import { NotificationsService } from "../notifications/notifications.service"
 
@@ -266,7 +267,9 @@ export class LeaveRequestsService {
       balance.takenDays -
       balance.pendingDays
 
-    if (numberOfDays > remaining && !dto.hrOverride) {
+    // Types with no yearly limit (Sick, Compassionate, Study…) are never
+    // blocked on balance; the row still records taken/pending days.
+    if (!isUnlimitedLeaveType(leaveType) && numberOfDays > remaining && !dto.hrOverride) {
       throw new BadRequestException(
         `Insufficient balance: ${remaining} day(s) remaining, ${numberOfDays} requested. An HR override is required to proceed.`
       )

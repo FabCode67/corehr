@@ -10,6 +10,7 @@ import {
   IsOptional,
   IsString,
   Min,
+  ValidateIf,
   MaxLength,
   ValidateNested,
 } from "class-validator"
@@ -38,11 +39,14 @@ export class CreateLeaveTypeDto {
   @IsOptional()
   genderRestriction?: Gender
 
-  @ApiPropertyOptional()
+  /** Null clears the cap: the type then has no yearly limit (see
+   *  isUnlimitedLeaveType). Ignored for Annual leave, which uses rules. */
+  @ApiPropertyOptional({ nullable: true })
+  @ValidateIf((_, value) => value !== null)
   @IsInt()
   @Min(0)
   @IsOptional()
-  maxDaysPerYear?: number
+  maxDaysPerYear?: number | null
 
   @ApiPropertyOptional()
   @IsBoolean()
@@ -99,11 +103,14 @@ export class UpdateLeaveTypeDto {
   @IsOptional()
   genderRestriction?: Gender
 
-  @ApiPropertyOptional()
+  /** Null clears the cap: the type then has no yearly limit (see
+   *  isUnlimitedLeaveType). Ignored for Annual leave, which uses rules. */
+  @ApiPropertyOptional({ nullable: true })
+  @ValidateIf((_, value) => value !== null)
   @IsInt()
   @Min(0)
   @IsOptional()
-  maxDaysPerYear?: number
+  maxDaysPerYear?: number | null
 
   @ApiPropertyOptional()
   @IsBoolean()

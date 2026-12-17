@@ -159,6 +159,12 @@ export default async function AdminLeaveAnalyticsPage({ searchParams }: { search
           >
             Export CSV
           </a>
+          <a
+            href={`/api/leave/analytics/export?${exportParams.toString()}&format=pptx`}
+            className="inline-flex h-9 items-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/80"
+          >
+            Export PowerPoint
+          </a>
         </div>
       </div>
 

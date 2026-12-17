@@ -23,12 +23,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ message }, { status: response.status })
   }
 
-  const isCsv = request.nextUrl.searchParams.get("format") === "csv"
+  const requested = request.nextUrl.searchParams.get("format")
+  const extension = requested === "csv" || requested === "pptx" ? requested : "xlsx"
+  const fallbackType = {
+    csv: "text/csv",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  }[extension]
   const buffer = await response.arrayBuffer()
   return new NextResponse(buffer, {
     headers: {
-      "Content-Type": response.headers.get("content-type") ?? (isCsv ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-      "Content-Disposition": response.headers.get("content-disposition") ?? `attachment; filename="leave-report.${isCsv ? "csv" : "xlsx"}"`,
+      "Content-Type": response.headers.get("content-type") ?? fallbackType,
+      "Content-Disposition": response.headers.get("content-disposition") ?? `attachment; filename="leave-report.${extension}"`,
     },
   })
 }

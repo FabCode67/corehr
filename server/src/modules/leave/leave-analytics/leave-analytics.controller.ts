@@ -150,13 +150,17 @@ export class LeaveAnalyticsController {
     @Query("format") format?: string
   ) {
     const filters = this.parseFilters({ departmentId, functionId, branchId, employeeId, year })
-    const isCsv = format === "csv"
-    const buffer = isCsv ? await this.leaveExportService.generateCsv(filters) : await this.leaveExportService.generateXlsx(filters)
-    const extension = isCsv ? "csv" : "xlsx"
+    const formats = {
+      csv: { type: "text/csv", build: () => this.leaveExportService.generateCsv(filters) },
+      pptx: { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", build: () => this.leaveExportService.generatePptx(filters) },
+      xlsx: { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", build: () => this.leaveExportService.generateXlsx(filters) },
+    } as const
+    const extension = format === "csv" || format === "pptx" ? format : "xlsx"
+    const buffer = await formats[extension].build()
 
     return new StreamableFile(buffer, {
-      type: isCsv ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      disposition: `attachment; filename="leave-report-${Date.now()}.${extension}"`,
+      type: formats[extension].type,
+      disposition: `attachment; filename="leave-report-${filters.year ?? new Date().getUTCFullYear()}-${Date.now()}.${extension}"`,
     })
   }
 }

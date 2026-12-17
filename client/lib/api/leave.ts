@@ -135,6 +135,11 @@ export interface LeaveBalance {
    *  there are carried-forward days on this balance. */
   carryForwardExpiresAt: string | null
   carryForwardExpired: boolean
+  /** No yearly limit for this type — show "No limit" instead of remainingDays.
+   *  Optional so an older API build still type-checks; see isUnlimitedBalance(). */
+  unlimited?: boolean
+  /** Whether unused days of this type carry into next year. */
+  carryForwardEnabled?: boolean
   leaveType: LeaveTypeBase
   createdAt: string
   updatedAt: string
