@@ -20,8 +20,7 @@ import {
 import { getSession } from "@/lib/get-session"
 
 import { AnalyticsFilters } from "./analytics-filters"
-import { parseAnalyticsFilters, type AnalyticsSearchParams } from "./analytics-filters-utils"
-import { BarList } from "./bar-list"
+import { CONTRACT_TYPES, GENDERS, parseAnalyticsFilters, type AnalyticsSearchParams } from "./analytics-filters-utils"
 import {
   AgeHistogramChart,
   BandDistributionChart,
@@ -29,6 +28,7 @@ import {
   ExitTrendChart,
   HiringExitTrendChart,
 } from "./charts"
+import { DonutChart } from "./donut-chart"
 import { KpiCards } from "./kpi-cards"
 
 /** Where the analytics that used to be on this page now live. */
@@ -228,7 +228,7 @@ async function HiringExitTrendCard({ filters, actingEmployeeId }: SectionProps) 
     <Card className="lg:col-span-2">
       <CardHeader>
         <CardTitle>Hiring vs. Exit Trend</CardTitle>
-        <CardDescription>Every year on record — hires against exits. Organization and people filters apply; the period filter doesn&apos;t.</CardDescription>
+        <CardDescription>Hires and exits per year, with the net change line. Organization and people filters apply; the period filter doesn&apos;t.</CardDescription>
       </CardHeader>
       <CardContent>{result.ok ? <HiringExitTrendChart data={result.data} /> : <p className="text-sm text-destructive">{result.error}</p>}</CardContent>
     </Card>
@@ -247,7 +247,11 @@ async function ExitSummaryCard({ filters, actingEmployeeId }: SectionProps) {
         {result.ok ? (
           <>
             <ExitTrendChart data={result.data.trend} />
-            <BarList rows={result.data.byReason.map((r) => ({ label: r.label, value: r.count }))} />
+            <DonutChart
+              title="Exit reasons"
+              centerLabel="exits"
+              rows={result.data.byReason.map((r) => ({ key: r.key, label: r.label, value: r.count }))}
+            />
           </>
         ) : (
           <p className="text-sm text-destructive">{result.error}</p>
@@ -269,8 +273,22 @@ async function DemographicsCard({ filters, actingEmployeeId }: SectionProps) {
         {result.ok ? (
           <>
             <AgeHistogramChart data={result.data.ageHistogram} />
-            <BarList rows={result.data.genderDistribution.map((g) => ({ label: formatEnumLabel(g.label), value: g.count }))} />
-            <BarList rows={result.data.contractTypeDistribution.map((c) => ({ label: formatEnumLabel(c.label), value: c.count }))} />
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+              <DonutChart
+                title="Gender"
+                centerLabel="employees"
+                size={128}
+                colorOrder={GENDERS}
+                rows={result.data.genderDistribution.map((g) => ({ key: g.key, label: formatEnumLabel(g.label), value: g.count }))}
+              />
+              <DonutChart
+                title="Contract type"
+                centerLabel="employees"
+                size={128}
+                colorOrder={CONTRACT_TYPES}
+                rows={result.data.contractTypeDistribution.map((c) => ({ key: c.key, label: formatEnumLabel(c.label), value: c.count }))}
+              />
+            </div>
           </>
         ) : (
           <p className="text-sm text-destructive">{result.error}</p>

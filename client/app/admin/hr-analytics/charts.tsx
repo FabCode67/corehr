@@ -8,16 +8,18 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Legend,
+  Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts"
 
+import { SERIES, useChartPalette } from "./chart-palette"
 import { ChartTooltip } from "./chart-tooltip"
-
-const COLORS = ["#0A2647", "#02A9DA", "#4C78B5", "#2E7D6B", "#7F77DD", "#D85A30", "#5DCAA5", "#D4537E"]
 
 const EMPTY_STATE = <p className="py-8 text-center text-sm text-muted-foreground">No data yet.</p>
 
@@ -64,14 +66,15 @@ function ScrollableChart({
 }
 
 export function BandDistributionChart({ data }: { data: { bandName: string; count: number }[] }) {
+  const { colors } = useChartPalette()
   if (data.length === 0) return EMPTY_STATE
   return (
     <ResponsiveContainer width="100%" height={260}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
         <defs>
           <linearGradient id="bandFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#0A2647" stopOpacity={1} />
-            <stop offset="100%" stopColor="#0A2647" stopOpacity={0.65} />
+            <stop offset="0%" stopColor={colors[0]} stopOpacity={1} />
+            <stop offset="100%" stopColor={colors[0]} stopOpacity={0.7} />
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -93,6 +96,7 @@ export function BandDistributionChart({ data }: { data: { bandName: string; coun
  *  "grows with the data" treatment used below for Fill Rate, Ratings, and
  *  Variance by department. */
 export function DepartmentBarChart({ data }: { data: { departmentName: string; count: number }[] }) {
+  const { colors } = useChartPalette()
   if (data.length === 0) return EMPTY_STATE
   const sorted = [...data].sort((a, b) => b.count - a.count)
   const height = Math.max(240, sorted.length * 40)
@@ -103,11 +107,10 @@ export function DepartmentBarChart({ data }: { data: { departmentName: string; c
         <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
         <YAxis type="category" dataKey="departmentName" tick={{ fontSize: 11 }} width={168} />
         <Tooltip content={<ChartTooltip />} cursor={{ fill: "var(--muted)" }} />
-        <Bar dataKey="count" name="Employees" radius={[0, 4, 4, 0]} maxBarSize={22}>
-          {sorted.map((_, index) => (
-            <Cell key={index} fill={COLORS[index % COLORS.length]} />
-          ))}
-        </Bar>
+        {/* One hue: the bars are ranked by length, so color adds nothing —
+            cycling colors by rank also repainted departments whenever a
+            filter changed the order. */}
+        <Bar dataKey="count" name="Employees" fill={colors[0]} radius={[0, 4, 4, 0]} maxBarSize={22} />
       </BarChart>
     </ResponsiveContainer>
   )
@@ -118,14 +121,16 @@ export function DepartmentBarChart({ data }: { data: { departmentName: string; c
  *  to the trend even when points are far apart on a wide, scrollable
  *  chart. */
 export function ExitTrendChart({ data }: { data: { year: number; exits: number }[] }) {
+  const { colors } = useChartPalette()
+  const exitColor = colors[SERIES.exits]
   if (data.length === 0) return EMPTY_STATE
   return (
     <ScrollableChart pointCount={data.length} minWidthPerPoint={70} height={240}>
       <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
         <defs>
           <linearGradient id="exitTrendFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#D85A30" stopOpacity={0.4} />
-            <stop offset="95%" stopColor="#D85A30" stopOpacity={0.03} />
+            <stop offset="5%" stopColor={exitColor} stopOpacity={0.35} />
+            <stop offset="95%" stopColor={exitColor} stopOpacity={0.03} />
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -136,7 +141,7 @@ export function ExitTrendChart({ data }: { data: { year: number; exits: number }
           type="monotone"
           dataKey="exits"
           name="Exits"
-          stroke="#D85A30"
+          stroke={exitColor}
           strokeWidth={2}
           fill="url(#exitTrendFill)"
           dot={{ r: 3 }}
@@ -209,14 +214,15 @@ export function PerformanceBellCurveChart({
 }
 
 export function AgeHistogramChart({ data }: { data: { bucket: string; count: number }[] }) {
+  const { colors } = useChartPalette()
   if (data.length === 0) return EMPTY_STATE
   return (
     <ResponsiveContainer width="100%" height={220}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
         <defs>
           <linearGradient id="ageFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#2E7D6B" stopOpacity={1} />
-            <stop offset="100%" stopColor="#2E7D6B" stopOpacity={0.65} />
+            <stop offset="0%" stopColor={colors[SERIES.hires]} stopOpacity={1} />
+            <stop offset="100%" stopColor={colors[SERIES.hires]} stopOpacity={0.7} />
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -259,33 +265,42 @@ export function PositionFillRateChart({ data }: { data: { name: string; fillRate
   )
 }
 
-/** Hiring vs Exit trend — see HrAnalyticsService.hiringExitTrend()'s doc
- *  comment for why the year range is derived from the data rather than a
- *  fixed lookback window. Horizontally scrollable so many years of history
- *  stay readable instead of compressing every point into a fixed box. */
+/** Hiring vs Exit trend — a combined chart: hires and exits as side-by-side
+ *  columns per year, with the net change (hires − exits) as a line over
+ *  them. All three are headcounts, so they share one axis (no second
+ *  y-scale); a zero line marks years where the bank shrank. See
+ *  HrAnalyticsService.hiringExitTrend() for how the year range is derived.
+ *  Horizontally scrollable so many years of history stay readable. */
 export function HiringExitTrendChart({ data }: { data: { year: number; hires: number; exits: number }[] }) {
+  const { colors } = useChartPalette()
   if (data.length === 0) return EMPTY_STATE
+  const rows = data.map((d) => ({ ...d, net: d.hires - d.exits }))
+  const hasNegative = rows.some((r) => r.net < 0)
   return (
-    <ScrollableChart pointCount={data.length} minWidthPerPoint={90} minWidth={520} height={340}>
-      <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
-        <defs>
-          <linearGradient id="hiresFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#5DCAA5" stopOpacity={0.4} />
-            <stop offset="95%" stopColor="#5DCAA5" stopOpacity={0.03} />
-          </linearGradient>
-          <linearGradient id="exitsFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#D85A30" stopOpacity={0.4} />
-            <stop offset="95%" stopColor="#D85A30" stopOpacity={0.03} />
-          </linearGradient>
-        </defs>
+    <ScrollableChart pointCount={rows.length} minWidthPerPoint={90} minWidth={520} height={340}>
+      <ComposedChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 8 }} barGap={2} barCategoryGap="28%">
         <CartesianGrid strokeDasharray="3 3" vertical={false} />
         <XAxis dataKey="year" tick={{ fontSize: 11 }} />
-        <YAxis tick={{ fontSize: 11 }} allowDecimals={false} width={32} />
-        <Tooltip content={<ChartTooltip />} />
-        <Legend wrapperStyle={{ fontSize: 11 }} />
-        <Area type="monotone" dataKey="hires" name="Hires" stroke="#5DCAA5" strokeWidth={2} fill="url(#hiresFill)" dot={{ r: 3 }} activeDot={{ r: 5 }} />
-        <Area type="monotone" dataKey="exits" name="Exits" stroke="#D85A30" strokeWidth={2} fill="url(#exitsFill)" dot={{ r: 3 }} activeDot={{ r: 5 }} />
-      </AreaChart>
+        <YAxis tick={{ fontSize: 11 }} allowDecimals={false} width={36} />
+        <Tooltip content={<ChartTooltip />} cursor={{ fill: "var(--muted)" }} />
+        <Legend
+          wrapperStyle={{ fontSize: 11 }}
+          itemSorter={null}
+          formatter={(value) => <span className="text-muted-foreground">{value}</span>}
+        />
+        {hasNegative ? <ReferenceLine y={0} stroke="var(--border)" /> : null}
+        <Bar dataKey="hires" name="Hires" fill={colors[SERIES.hires]} radius={[4, 4, 0, 0]} maxBarSize={28} />
+        <Bar dataKey="exits" name="Exits" fill={colors[SERIES.exits]} radius={[4, 4, 0, 0]} maxBarSize={28} />
+        <Line
+          type="monotone"
+          dataKey="net"
+          name="Net change"
+          stroke={colors[SERIES.net]}
+          strokeWidth={2}
+          dot={{ r: 4, strokeWidth: 2, fill: colors[SERIES.net], stroke: "var(--card)" }}
+          activeDot={{ r: 6, strokeWidth: 2, fill: colors[SERIES.net], stroke: "var(--card)" }}
+        />
+      </ComposedChart>
     </ScrollableChart>
   )
 }

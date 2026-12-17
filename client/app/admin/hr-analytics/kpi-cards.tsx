@@ -13,6 +13,8 @@ import type {
   TotalStaff,
 } from "@/lib/api/hr-analytics"
 
+import { DonutChart } from "./donut-chart"
+
 /**
  * Richer KPI card treatment: a colored accent strip + icon badge identify
  * each metric at a glance, a big headline number leads (paired with a
@@ -205,7 +207,8 @@ export function KpiCards({
   const female = genderDistribution.find((g) => g.key === "FEMALE")?.count ?? 0
 
   const bandTotal = bandDistribution.reduce((sum, b) => sum + b.count, 0)
-  const topBands = [...bandDistribution].sort((a, b) => b.count - a.count).slice(0, 4)
+  // Bands keep their colors by grade (rank), not by size.
+  const bandColorOrder = [...bandDistribution].sort((a, b) => a.rank - b.rank).map((b) => b.bandId)
 
   const retainedPercent = Math.max(0, Math.round((100 - attritionRate.rate) * 10) / 10)
   const vacant = positionFillRate.total - positionFillRate.filled
@@ -259,17 +262,14 @@ export function KpiCards({
         value={bandTotal.toLocaleString()}
         subtitle="Employees with a band assigned"
       >
-        <div className="flex flex-col gap-1.5">
-          {topBands.map((band) => (
-            <div key={band.bandId} className="flex items-center gap-2">
-              <span className="w-16 shrink-0 truncate text-[11px] text-muted-foreground">{band.bandName}</span>
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                <div className="h-full bg-[#5DCAA5]" style={{ width: `${band.percent}%` }} />
-              </div>
-              <span className="w-8 shrink-0 text-right text-[11px] text-muted-foreground">{band.percent}%</span>
-            </div>
-          ))}
-        </div>
+        <DonutChart
+          compact
+          size={88}
+          maxSlices={5}
+          centerLabel="banded"
+          colorOrder={bandColorOrder}
+          rows={bandDistribution.map((b) => ({ key: b.bandId, label: b.bandName, value: b.count }))}
+        />
       </KpiShell>
 
       <KpiShell

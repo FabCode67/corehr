@@ -1,6 +1,6 @@
 import { AnalyticsFilters } from "@/app/admin/hr-analytics/analytics-filters"
 import { parseAnalyticsFilters, type AnalyticsSearchParams } from "@/app/admin/hr-analytics/analytics-filters-utils"
-import { BarList } from "@/app/admin/hr-analytics/bar-list"
+import { DonutChart } from "@/app/admin/hr-analytics/donut-chart"
 import { PositionFillRateChart } from "@/app/admin/hr-analytics/charts"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fetchEmployeeExperience, fetchOrgStructure, fetchPositionFillRate } from "@/lib/api/hr-analytics"
@@ -73,7 +73,11 @@ export default async function WorkforceReportPage({ searchParams }: { searchPara
                     <p className="font-medium text-foreground">{orgStructureResult.data.averageSpanOfControl}</p>
                   </div>
                 </div>
-                <BarList rows={orgStructureResult.data.byFunction.map((f) => ({ label: f.label, value: f.count }))} />
+                <DonutChart
+                  title="Employees by function"
+                  centerLabel="employees"
+                  rows={orgStructureResult.data.byFunction.map((f) => ({ key: f.key, label: f.label, value: f.count }))}
+                />
               </>
             ) : (
               <p className="text-sm text-destructive">{orgStructureResult.error}</p>
