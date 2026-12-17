@@ -3,7 +3,15 @@ import { ContractType } from "@prisma/client"
 
 import { PrismaService } from "../../prisma/prisma.service"
 
-import { buildEmployeeDimensionWhere, headcountWhere, resolveDateRange, type HrAnalyticsFilters } from "./hr-analytics-filters.util"
+import {
+  buildEmployeeDimensionWhere,
+  dateRangeCondition,
+  headcountAsOf,
+  headcountWhere,
+  resolveDateRange,
+  resolveReferenceYear,
+  type HrAnalyticsFilters,
+} from "./hr-analytics-filters.util"
 
 const MS_PER_YEAR = 1000 * 60 * 60 * 24 * 365.25
 
@@ -45,22 +53,25 @@ export class HrAnalyticsService {
   async totalStaff(filters: HrAnalyticsFilters) {
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
     const { from, to } = resolveDateRange(filters)
-    const referenceYear = filters.year ?? new Date().getFullYear()
+    const referenceYear = resolveReferenceYear(filters)
     const asOfLastYear = new Date(Date.UTC(referenceYear, 0, 1))
+    const joinedRange = dateRangeCondition(from, to)
 
     const [activeCount, newJoined, exited, activeCountLastYear] = await Promise.all([
       this.prisma.employee.count({ where: headcountWhere(dimensionWhere, filters) }),
       this.prisma.employee.count({
-        where: { ...dimensionWhere, ...(from || to ? { employmentStartDate: { gte: from, lte: to } } : { employmentStartDate: undefined }) },
+        where: { AND: [dimensionWhere, joinedRange ? { employmentStartDate: joinedRange } : {}] },
       }),
       this.prisma.employee.count({
-        where: { ...dimensionWhere, employmentStatus: "EXIT", ...(from || to ? { exitDate: { gte: from, lte: to } } : {}) },
+        where: { AND: [dimensionWhere, { employmentStatus: "EXIT" }, joinedRange ? { exitDate: joinedRange } : {}] },
       }),
       this.prisma.employee.count({
         where: {
-          ...dimensionWhere,
-          employmentStartDate: { lt: asOfLastYear },
-          OR: [{ employmentStatus: "ACTIVE" }, { exitDate: { gte: asOfLastYear } }],
+          AND: [
+            dimensionWhere,
+            { employmentStartDate: { lt: asOfLastYear } },
+            { OR: [{ employmentStatus: "ACTIVE", exitDate: null }, { exitDate: { gte: asOfLastYear } }] },
+          ],
         },
       }),
     ])
@@ -90,18 +101,28 @@ export class HrAnalyticsService {
       },
     })
 
-    const { to: periodEnd } = resolveDateRange(filters)
-    const activeNow = periodEnd
-      ? employees.filter((e) => (!e.employmentStartDate || e.employmentStartDate <= periodEnd) && (!e.exitDate || e.exitDate > periodEnd))
-      : employees.filter((e) => e.employmentStatus === "ACTIVE")
-    const overall = activeNow.length === 0 ? null : round1(activeNow.reduce((sum, e) => sum + ageInYears(e.dateOfBirth, periodEnd), 0) / activeNow.length)
+    // Same population rules as headcountWhere(), applied in memory to the
+    // single fetch above.
+    const { from: periodStart, to: periodEnd } = resolveDateRange(filters)
+    const asOf = headcountAsOf(filters)
+    const activeNow =
+      filters.employmentStatus === "EXIT"
+        ? employees.filter(
+            (e) => e.employmentStatus === "EXIT" && (!periodStart || (e.exitDate && e.exitDate >= periodStart)) && (!periodEnd || (e.exitDate && e.exitDate <= periodEnd))
+          )
+        : periodEnd
+          ? employees.filter(
+              (e) => (!e.employmentStartDate || e.employmentStartDate <= periodEnd) && (e.exitDate ? e.exitDate > periodEnd : e.employmentStatus === "ACTIVE")
+            )
+          : employees.filter((e) => e.employmentStatus === "ACTIVE")
+    const overall = activeNow.length === 0 ? null : round1(activeNow.reduce((sum, e) => sum + ageInYears(e.dateOfBirth, asOf), 0) / activeNow.length)
 
     const byDeptTotals = new Map<string, { name: string; sum: number; count: number }>()
     for (const e of activeNow) {
       const dept = e.position?.department
       const key = dept?.id ?? "unassigned"
       const entry = byDeptTotals.get(key) ?? { name: dept?.name ?? "Unassigned", sum: 0, count: 0 }
-      entry.sum += ageInYears(e.dateOfBirth)
+      entry.sum += ageInYears(e.dateOfBirth, asOf)
       entry.count += 1
       byDeptTotals.set(key, entry)
     }
@@ -166,30 +187,43 @@ export class HrAnalyticsService {
   /** Attrition Rate = exits during period / average headcount during period. */
   async attritionRate(filters: HrAnalyticsFilters) {
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
-    const year = filters.year ?? new Date().getFullYear()
-    const { from, to } = resolveDateRange({ ...filters, year })
+    const year = resolveReferenceYear(filters)
+    const { from, to } = resolveDateRange(filters)
+
+    // Headcount at an instant: started on/before it, not exited before it.
+    const rosterAt = (at: Date) =>
+      this.prisma.employee.count({
+        where: {
+          AND: [
+            dimensionWhere,
+            { OR: [{ employmentStartDate: null }, { employmentStartDate: { lte: at } }] },
+            { OR: [{ employmentStatus: "ACTIVE", exitDate: null }, { exitDate: { gte: at } }] },
+          ],
+        },
+      })
 
     const compute = async (periodFrom: Date, periodTo: Date) => {
       const [exits, startCount, endCount] = await Promise.all([
-        this.prisma.employee.count({ where: { ...dimensionWhere, exitDate: { gte: periodFrom, lte: periodTo } } }),
-        this.prisma.employee.count({
-          where: { ...dimensionWhere, employmentStartDate: { lt: periodFrom }, OR: [{ employmentStatus: "ACTIVE" }, { exitDate: { gte: periodFrom } }] },
-        }),
-        this.prisma.employee.count({
-          where: { ...dimensionWhere, employmentStartDate: { lt: periodTo }, OR: [{ employmentStatus: "ACTIVE" }, { exitDate: { gte: periodTo } }] },
-        }),
+        this.prisma.employee.count({ where: { AND: [dimensionWhere, { exitDate: { gte: periodFrom, lte: periodTo } }] } }),
+        rosterAt(periodFrom),
+        rosterAt(periodTo),
       ])
       const average = (startCount + endCount) / 2
       return { exits, rate: average === 0 ? 0 : round2((exits / average) * 100) }
     }
 
-    const currentRange = from && to ? { from, to } : { from: new Date(Date.UTC(year, 0, 1)), to: new Date(Date.UTC(year, 11, 31, 23, 59, 59)) }
-    const previousRange = { from: new Date(Date.UTC(year - 1, 0, 1)), to: new Date(Date.UTC(year - 1, 11, 31, 23, 59, 59)) }
+    // A one-sided date range is completed from the reference year rather
+    // than silently replaced by the whole calendar year.
+    const currentRange = {
+      from: from ?? new Date(Date.UTC(year, 0, 1)),
+      to: to ?? (filters.dateFrom ? new Date() : new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999))),
+    }
+    const previousRange = { from: new Date(Date.UTC(year - 1, 0, 1)), to: new Date(Date.UTC(year - 1, 11, 31, 23, 59, 59, 999)) }
 
     const [current, previous] = await Promise.all([compute(currentRange.from, currentRange.to), compute(previousRange.from, previousRange.to)])
 
     const exitedEmployees = await this.prisma.employee.findMany({
-      where: { ...dimensionWhere, exitDate: { gte: currentRange.from, lte: currentRange.to } },
+      where: { AND: [dimensionWhere, { exitDate: { gte: currentRange.from, lte: currentRange.to } }] },
       select: {
         contractType: true,
         bandId: true,
@@ -251,6 +285,7 @@ export class HrAnalyticsService {
     const where = {
       isActive: true,
       ...(scopedDepartmentIds ? { departmentId: { in: scopedDepartmentIds } } : {}),
+      ...(filters.positionId ? { id: filters.positionId } : {}),
       ...(filters.unitId ? { unitId: filters.unitId } : {}),
       ...(filters.levelId ? { levelId: filters.levelId } : {}),
       ...(filters.functionId ? { department: { functionId: filters.functionId } } : {}),
@@ -315,7 +350,8 @@ export class HrAnalyticsService {
    *  totals, only days-taken aggregates, so this is computed independently
    *  rather than bolted onto that service). */
   async leaveUtilizationSummary(filters: HrAnalyticsFilters) {
-    const year = filters.year ?? new Date().getFullYear()
+    // Balances are yearly, so a month/quarter/range maps to the year it falls in.
+    const year = resolveReferenceYear(filters)
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
 
     // "On leave right now" — same APPROVED + startDate<=today<=endDate rule
@@ -418,7 +454,7 @@ export class HrAnalyticsService {
     const { from, to } = resolveDateRange(filters)
 
     const exited = await this.prisma.employee.findMany({
-      where: { ...dimensionWhere, exitDate: from || to ? { gte: from, lte: to } : { not: null } },
+      where: { AND: [dimensionWhere, { exitDate: dateRangeCondition(from, to) ?? { not: null } }] },
       select: {
         exitDate: true,
         exitReason: true,
@@ -437,9 +473,11 @@ export class HrAnalyticsService {
 
     // Multi-year trend — last 5 years by default, or the exact `years` list
     // when the caller is doing a multi-year compare.
-    const currentYear = new Date().getFullYear()
-    const trendYears = filters.years?.length ? filters.years : Array.from({ length: 5 }, (_, i) => currentYear - 4 + i)
-    const allExits = await this.prisma.employee.findMany({ where: { ...dimensionWhere, exitDate: { not: null } }, select: { exitDate: true } })
+    // The window ends at the year being looked at (e.g. picking 2022 shows
+    // 2018-2022), not always at the current year.
+    const endYear = resolveReferenceYear(filters)
+    const trendYears = filters.years?.length ? filters.years : Array.from({ length: 5 }, (_, i) => endYear - 4 + i)
+    const allExits = await this.prisma.employee.findMany({ where: { AND: [dimensionWhere, { exitDate: { not: null } }] }, select: { exitDate: true } })
     const trend = trendYears.map((year) => ({
       year,
       exits: allExits.filter((e) => e.exitDate!.getUTCFullYear() === year).length,
@@ -506,10 +544,11 @@ export class HrAnalyticsService {
       { label: "35-45", min: 35, max: 45 },
       { label: "45+", min: 45, max: Infinity },
     ]
+    const asOf = headcountAsOf(filters)
     const ageHistogram = buckets.map((bucket) => ({
       bucket: bucket.label,
       count: dobRows.filter((e) => {
-        const age = ageInYears(e.dateOfBirth)
+        const age = ageInYears(e.dateOfBirth, asOf)
         return age >= bucket.min && age < bucket.max
       }).length,
     }))
@@ -535,7 +574,7 @@ export class HrAnalyticsService {
       }),
       this.employeeDistributionByDepartment(filters),
       this.prisma.employee.findMany({
-        where: { ...dimensionWhere, employmentStatus: "ACTIVE", position: { unitId: { not: null } } },
+        where: { AND: [headcountWhere(dimensionWhere, filters), { position: { is: { unitId: { not: null } } } }] },
         select: { position: { select: { unit: { select: { id: true, name: true } } } } },
       }),
       this.prisma.position.findMany({
@@ -581,7 +620,7 @@ export class HrAnalyticsService {
   async employeeExperienceAnalytics(filters: HrAnalyticsFilters) {
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
     const employees = await this.prisma.employee.findMany({
-      where: { ...dimensionWhere, employmentStatus: "ACTIVE", employmentStartDate: { not: null } },
+      where: { AND: [headcountWhere(dimensionWhere, filters), { employmentStartDate: { not: null } }] },
       select: {
         employeeNumber: true,
         firstName: true,
@@ -639,7 +678,7 @@ export class HrAnalyticsService {
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
 
     const active = await this.prisma.employee.findMany({
-      where: { ...dimensionWhere, employmentStatus: "ACTIVE" },
+      where: headcountWhere(dimensionWhere, filters),
       select: { gender: true, contractType: true, dateOfBirth: true, employmentStartDate: true, band: { select: { rank: true } } },
     })
 
@@ -718,12 +757,12 @@ export class HrAnalyticsService {
     // calendar year when no date filter is set, same convention as
     // totalStaff()'s referenceYear). ---
     const { from, to } = resolveDateRange(filters)
-    const referenceYear = filters.year ?? new Date().getUTCFullYear()
+    const referenceYear = resolveReferenceYear(filters)
     const periodFrom = from ?? new Date(Date.UTC(referenceYear, 0, 1))
     const periodTo = to ?? new Date(Date.UTC(referenceYear, 11, 31, 23, 59, 59))
 
     const exited = await this.prisma.employee.findMany({
-      where: { ...dimensionWhere, exitDate: { gte: periodFrom, lte: periodTo } },
+      where: { AND: [dimensionWhere, { exitDate: { gte: periodFrom, lte: periodTo } }] },
       select: { contractType: true, exitType: true },
     })
     const totalExits = exited.length

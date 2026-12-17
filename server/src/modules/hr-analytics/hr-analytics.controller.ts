@@ -6,7 +6,7 @@ import { ApiTags } from "@nestjs/swagger"
 import { HrAnalyticsAccessService } from "./access/hr-analytics-access.service"
 import { HrAnalyticsAccessLogService } from "./hr-analytics-access-log.service"
 import { HrAnalyticsDelegatedService } from "./hr-analytics-delegated.service"
-import type { HrAnalyticsFilters } from "./hr-analytics-filters.util"
+import { parseHrAnalyticsQuery, type HrAnalyticsFilters } from "./hr-analytics-filters.util"
 import { HrAnalyticsSavedViewsService } from "./hr-analytics-saved-views.service"
 import { HrAnalyticsService } from "./hr-analytics.service"
 
@@ -42,22 +42,7 @@ export class HrAnalyticsController {
     const scope = await this.accessService.resolveScope(actingEmployeeId)
 
     const filters: HrAnalyticsFilters = {
-      dateFrom: query.dateFrom,
-      dateTo: query.dateTo,
-      years: query.years ? query.years.split(",").map(Number).filter((n) => !Number.isNaN(n)) : undefined,
-      year: query.year ? Number(query.year) : undefined,
-      month: query.month ? Number(query.month) : undefined,
-      quarter: query.quarter ? Number(query.quarter) : undefined,
-      departmentId: query.departmentId,
-      functionId: query.functionId,
-      unitId: query.unitId,
-      branchId: query.branchId,
-      positionId: query.positionId,
-      levelId: query.levelId,
-      bandId: query.bandId,
-      contractType: query.contractType,
-      gender: query.gender,
-      employmentStatus: query.employmentStatus,
+      ...parseHrAnalyticsQuery(query),
       scopeAllowAll: scope.allowAll,
       scopeEmployeeIds: scope.employeeIds,
       scopeDepartmentIds: scope.departmentIds,

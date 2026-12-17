@@ -242,7 +242,7 @@ async function HiringExitTrendCard({ filters, actingEmployeeId }: SectionProps) 
     <Card className="lg:col-span-2">
       <CardHeader>
         <CardTitle>Hiring vs. Exit Trend</CardTitle>
-        <CardDescription>Every year on record — hires against exits.</CardDescription>
+        <CardDescription>Every year on record — hires against exits. Organization and people filters apply; the period filter doesn&apos;t.</CardDescription>
       </CardHeader>
       <CardContent>{result.ok ? <HiringExitTrendChart data={result.data} /> : <p className="text-sm text-destructive">{result.error}</p>}</CardContent>
     </Card>
