@@ -1,37 +1,25 @@
 import { Injectable } from "@nestjs/common"
 
 import PDFDocument from "pdfkit"
-import PptxGenJS from "pptxgenjs"
 import * as XLSX from "xlsx"
 
 import { PrismaService } from "../../prisma/prisma.service"
 
 import { HrAnalyticsDelegatedService } from "./hr-analytics-delegated.service"
 import { resolveDateRange, type HrAnalyticsFilters } from "./hr-analytics-filters.util"
+import {
+  attritionTone,
+  clean,
+  CONTRACT_ORDER,
+  DECK,
+  fillRateTone,
+  GENDER_ORDER,
+  HrDeck,
+  leaveTone,
+  num,
+} from "./hr-analytics-pptx"
 import { HrAnalyticsService } from "./hr-analytics.service"
 import { formatReportPeriod, REPORT_TARGETS, REPORT_THEME, resolveLogoPath } from "./report-theme"
-
-/** pptxgenjs's addTable() wants each row as TableCell[] (`{ text }`
- *  objects), not plain strings — this just wraps a row of plain strings
- *  into that shape so the table-building code below can stay readable. */
-function tableRow(cells: Array<string | number>): PptxGenJS.TableCell[] {
-  return cells.map((cell) => ({ text: String(cell) }))
-}
-
-/** Same per-department bar palette as the dashboard's charts.tsx `COLORS`
- *  array (bare hex, no "#" — that's the format pptxgenjs's chartColors
- *  option wants, unlike PDFKit elsewhere in this codebase which needs the
- *  "#" prefix). Keep these two arrays in sync if the dashboard's palette
- *  ever changes. */
-const CHART_PALETTE = ["0A2647", "02A9DA", "4C78B5", "2E7D6B", "7F77DD", "D85A30", "5DCAA5", "D4537E"]
-
-/** Mirrors charts.tsx's fillRateColor() so a department's PPTX bar color
- *  agrees with the dashboard's red/amber/green thresholds. */
-function fillRateColor(rate: number): string {
-  if (rate < 50) return "D4537E"
-  if (rate < 75) return "02A9DA"
-  return "5DCAA5"
-}
 
 /** One row of the Custom Report Builder's section checklist (see
  *  hr-analytics-export.controller.ts's `reports/custom` route and the
@@ -144,8 +132,9 @@ interface CustomReportBundle {
  * package already installed for the Bulk Import framework's template
  * downloads (see spreadsheet.util.ts) rather than adding a second Excel
  * library. PDF mirrors ExecutiveDashboardPdfService's section() pattern.
- * PowerPoint uses pptxgenjs's native chart types (bar/pie/line) so the
- * generated .pptx has real, editable PowerPoint charts, not embedded images.
+ * PowerPoint is built with the HrDeck toolkit (hr-analytics-pptx.ts):
+ * 16:9 branded slides with native, editable PowerPoint charts that follow
+ * the dashboard's chart choices (donuts, combined hires/exits chart).
  */
 @Injectable()
 export class HrAnalyticsExportService {
@@ -539,542 +528,291 @@ export class HrAnalyticsExportService {
    *  not images), workforce trends, performance/leave/recruitment/learning
    *  sections, and key HR insights — matching the spec's content list. */
   async generatePptx(filters: HrAnalyticsFilters, actingEmployeeId: string): Promise<Buffer> {
-    const [bundle, cover, hiringExitTrend, ratingsByDepartment] = await Promise.all([
-      this.buildBundle(filters),
-      this.buildCoverInfo(filters, actingEmployeeId),
+    // Core numbers must load; the supporting data (trend, ratings,
+    // recruitment) is fetched with allSettled so one failing module only
+    // blanks its own panel instead of failing the whole export.
+    const [bundle, cover] = await Promise.all([this.buildBundle(filters), this.buildCoverInfo(filters, actingEmployeeId)])
+    const [trendResult, ratingsResult, recruitmentResult] = await Promise.allSettled([
       this.hrAnalyticsService.hiringExitTrend(filters),
       this.delegated.performanceByDepartment(filters),
+      this.delegated.recruitmentAnalyticsFor(actingEmployeeId),
     ])
-    const recruitment = await this.delegated.recruitmentAnalyticsFor(actingEmployeeId)
+    const hiringExitTrend = trendResult.status === "fulfilled" ? trendResult.value : null
+    const ratingsByDepartment = ratingsResult.status === "fulfilled" ? (ratingsResult.value as { departmentName: string; averageRating: number }[]) : null
+    const recruitment = recruitmentResult.status === "fulfilled" ? recruitmentResult.value : null
 
-    const pptx = new PptxGenJS()
-    pptx.defineLayout({ name: "A4", width: 10, height: 7.5 })
-    pptx.layout = "A4"
+    const deck = new HrDeck({
+      title: cover.reportTitle,
+      author: cover.generatedByLabel,
+      footer: `NCBA · ${cover.reportTitle} · ${cover.periodLabel}${cover.departmentLabel ? ` · ${cover.departmentLabel}` : ""}`,
+    })
+    const M = DECK.marginX
+    const W = DECK.width - M * 2
+    const TOP = DECK.contentTop
 
-    this.addCoverSlide(pptx, cover)
+    deck.cover({
+      eyebrow: "People & Culture · Workforce report",
+      title: cover.reportTitle,
+      period: cover.periodLabel,
+      department: cover.departmentLabel,
+      generatedAt: cover.generatedAtLabel,
+      generatedBy: cover.generatedByLabel,
+    })
 
-    const summarySlide = pptx.addSlide()
-    summarySlide.addText("Executive Summary", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    summarySlide.addText(this.buildExecutiveSummary(bundle), { x: 0.5, y: 1.1, w: 9, h: 5.5, fontSize: 15, color: "333333", valign: "top" })
-
-    // ---- Key Metrics — 6 KPI cards, same layout/colors/breakdowns as the
-    // dashboard's KpiCards component (client/app/admin/hr-analytics/kpi-cards.tsx)
-    // rather than the old plain metric/value table.
-    this.addKeyMetricsSlide(pptx, bundle)
-
-    // ---- Charts & Trends — same chart set, colors, and pairing as the
-    // dashboard's charts.tsx, using pptxgenjs's native chart types so these
-    // stay real, editable PowerPoint charts (not embedded images).
-    const deptSlide = pptx.addSlide()
-    deptSlide.addText("Employee Distribution by Department", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    const deptSorted = [...bundle.employeeDistribution].sort((a, b) => b.count - a.count)
-    deptSlide.addChart(
-      pptx.ChartType.bar,
-      [{ name: "Employees", labels: deptSorted.map((d) => d.departmentName), values: deptSorted.map((d) => d.count) }],
-      { x: 0.5, y: 1.0, w: 9, h: 5.8, barDir: "bar", chartColors: CHART_PALETTE, showLegend: false, catAxisLabelFontSize: 10, valAxisLabelFontSize: 10 }
-    )
-
-    const fillRateSlide = pptx.addSlide()
-    fillRateSlide.addText("Position Fill Rate by Department", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    const fillSorted = [...bundle.positionFillRate.byDepartment].sort((a, b) => a.fillRate - b.fillRate)
-    fillRateSlide.addChart(
-      pptx.ChartType.bar,
-      [{ name: "Fill Rate", labels: fillSorted.map((d) => d.name), values: fillSorted.map((d) => d.fillRate) }],
-      {
-        x: 0.5,
-        y: 1.0,
-        w: 9,
-        h: 5.8,
-        barDir: "bar",
-        chartColors: fillSorted.map((d) => fillRateColor(d.fillRate)),
-        showLegend: false,
-        catAxisLabelFontSize: 10,
-        valAxisLabelFontSize: 10,
-        valAxisMaxVal: 100,
-      }
-    )
-
-    const bandSlide = pptx.addSlide()
-    bandSlide.addText("Band Distribution", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    bandSlide.addChart(
-      pptx.ChartType.bar,
-      [{ name: "Employees", labels: bundle.bandDistribution.map((b) => b.bandName), values: bundle.bandDistribution.map((b) => b.count) }],
-      { x: 0.5, y: 1.0, w: 9, h: 5.8, barDir: "bar", chartColors: CHART_PALETTE, showLegend: false, catAxisLabelFontSize: 10, valAxisLabelFontSize: 10 }
-    )
-
-    // ---- Additional demographic breakdowns already computed in the bundle
-    // (employeeDemographics()) but previously only surfaced as tiny KPI-card
-    // mini-visualizations or not at all — given their own full-size slides
-    // per the "bring more charts where applicable" request.
-    const genderSlide = pptx.addSlide()
-    genderSlide.addText("Gender Distribution", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    const genderColorFor = (key: string) => (key === "MALE" ? "0A2647" : key === "FEMALE" ? "D4537E" : "02A9DA")
-    genderSlide.addChart(
-      pptx.ChartType.doughnut,
-      [{ name: "Employees", labels: bundle.demographics.genderDistribution.map((g) => g.label), values: bundle.demographics.genderDistribution.map((g) => g.count) }],
-      {
-        x: 2.5,
-        y: 1.0,
-        w: 5,
-        h: 5.5,
-        chartColors: bundle.demographics.genderDistribution.map((g) => genderColorFor(g.key)),
-        showLegend: true,
-        legendPos: "b",
-        showPercent: true,
-        dataBorder: { pt: 1, color: "FFFFFF" },
-        holeSize: 55,
-      }
-    )
-
-    const contractTypeSlide = pptx.addSlide()
-    contractTypeSlide.addText("Contract Type Distribution", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    contractTypeSlide.addChart(
-      pptx.ChartType.bar,
-      [
-        {
-          name: "Employees",
-          labels: bundle.demographics.contractTypeDistribution.map((c) => c.label),
-          values: bundle.demographics.contractTypeDistribution.map((c) => c.count),
-        },
-      ],
-      { x: 0.5, y: 1.0, w: 9, h: 5.8, barDir: "bar", chartColors: CHART_PALETTE, showLegend: false, catAxisLabelFontSize: 10, valAxisLabelFontSize: 10 }
-    )
-
-    const ageSlide = pptx.addSlide()
-    ageSlide.addText("Age Distribution", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    ageSlide.addChart(
-      pptx.ChartType.bar,
-      [{ name: "Employees", labels: bundle.demographics.ageHistogram.map((a) => a.bucket), values: bundle.demographics.ageHistogram.map((a) => a.count) }],
-      { x: 0.5, y: 1.0, w: 9, h: 5.8, chartColors: ["7F77DD"], showLegend: false, catAxisLabelFontSize: 11, valAxisLabelFontSize: 10 }
-    )
-
-    const trendSlide = pptx.addSlide()
-    trendSlide.addText("Hiring vs. Exit Trend", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    // Line, not area — two overlapping semi-transparent area fills render as
-    // a muddy blend in PowerPoint/LibreOffice (no per-series gradient fade
-    // like the dashboard's SVG version), where distinct lines stay crisp.
-    trendSlide.addChart(
-      pptx.ChartType.line,
-      [
-        { name: "Hires", labels: hiringExitTrend.map((t) => String(t.year)), values: hiringExitTrend.map((t) => t.hires) },
-        { name: "Exits", labels: hiringExitTrend.map((t) => String(t.year)), values: hiringExitTrend.map((t) => t.exits) },
-      ],
-      {
-        x: 0.5,
-        y: 1.0,
-        w: 9,
-        h: 5.8,
-        chartColors: ["5DCAA5", "D85A30"],
-        lineSize: 2.5,
-        lineDataSymbol: "circle",
-        lineDataSymbolSize: 6,
-        showLegend: true,
-        legendPos: "b",
-        catAxisLabelFontSize: 10,
-        valAxisLabelFontSize: 10,
-      }
-    )
-
-    const exitReasonsSlide = pptx.addSlide()
-    exitReasonsSlide.addText("Exit Reasons", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    const exitReasonsSorted = [...bundle.exitSummary.byReason].sort((a, b) => b.count - a.count)
-    exitReasonsSlide.addChart(
-      pptx.ChartType.bar,
-      [{ name: "Exits", labels: exitReasonsSorted.map((r) => r.label), values: exitReasonsSorted.map((r) => r.count) }],
-      { x: 0.5, y: 1.0, w: 9, h: 5.8, barDir: "bar", chartColors: ["D4537E"], showLegend: false, catAxisLabelFontSize: 10, valAxisLabelFontSize: 10 }
-    )
-
-    const perfDistSlide = pptx.addSlide()
-    perfDistSlide.addText("Performance Distribution — Actual vs. Expected", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    const perfRows = [...(bundle.performanceDistribution as { rank: number; label: string; actualPercentage: number; expectedPercentage: number | null }[])].sort((a, b) => a.rank - b.rank)
-    perfDistSlide.addChart(
-      pptx.ChartType.line,
-      [
-        { name: "Expected % (bell curve)", labels: perfRows.map((p) => p.label), values: perfRows.map((p) => p.expectedPercentage ?? 0) },
-        { name: "Actual %", labels: perfRows.map((p) => p.label), values: perfRows.map((p) => p.actualPercentage) },
-      ],
-      {
-        x: 0.5,
-        y: 1.0,
-        w: 9,
-        h: 5.8,
-        chartColors: ["02A9DA", "0A2647"],
-        lineSmooth: true,
-        lineSize: 2.5,
-        lineDataSymbol: "circle",
-        lineDataSymbolSize: 6,
-        showLegend: true,
-        legendPos: "b",
-        catAxisLabelFontSize: 10,
-        valAxisLabelFontSize: 10,
-      }
-    )
-
-    const ratingsSlide = pptx.addSlide()
-    ratingsSlide.addText("Ratings by Department", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    const ratingsSorted = [...ratingsByDepartment].sort((a: { averageRating: number }, b: { averageRating: number }) => b.averageRating - a.averageRating) as {
-      departmentName: string
-      averageRating: number
-    }[]
-    ratingsSlide.addChart(
-      pptx.ChartType.bar,
-      [{ name: "Avg. Rating", labels: ratingsSorted.map((r) => r.departmentName), values: ratingsSorted.map((r) => r.averageRating) }],
-      { x: 0.5, y: 1.0, w: 9, h: 5.8, barDir: "bar", chartColors: ["02A9DA"], showLegend: false, catAxisLabelFontSize: 10, valAxisLabelFontSize: 10, valAxisMaxVal: 5 }
-    )
-
-    // Leave & Recruitment & Learning — 3 KPI-style cards (same shell as Key
-    // Metrics) instead of a plain metric/value table, so this slide matches
-    // the rest of the deck's visual language rather than reverting to text.
-    const leaveSlide = pptx.addSlide()
-    leaveSlide.addText("Leave, Recruitment & Learning", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    leaveSlide.addText("Snapshot across the three areas HR tracks outside core headcount.", { x: 0.4, y: 0.68, fontSize: 11, color: "666666" })
-
-    const CARD3_W = 2.9333
-    const CARD3_H = 3.4
-    const CARD3_X = [0.4, 3.5333, 6.6667]
-
+    // ---- 1. Executive summary — narrative + four headline tiles.
     {
-      const body = this.addKpiShell(
-        pptx,
-        leaveSlide,
-        { x: CARD3_X[0], y: 1.15, w: CARD3_W, h: CARD3_H },
-        "0A2647",
-        "Leave Utilization",
-        `${bundle.leaveUtilization.utilizationPercent}%`,
-        `${bundle.leaveUtilization.totalTaken} of ${bundle.leaveUtilization.totalEntitlement} days used`
-      )
-      this.addGaugeDonut(pptx, leaveSlide, body.x + body.w / 2 - 0.6, body.y + 0.1, 1.2, bundle.leaveUtilization.utilizationPercent, "0A2647")
-      leaveSlide.addText(`On leave now: ${bundle.leaveUtilization.currentlyOnLeaveCount} employee${bundle.leaveUtilization.currentlyOnLeaveCount === 1 ? "" : "s"}`, {
-        x: body.x,
-        y: body.y + 1.5,
-        w: body.w,
-        h: 0.3,
-        fontSize: 9,
-        align: "center",
-        color: "666666",
-      })
-    }
-
-    {
-      const body = this.addKpiShell(
-        pptx,
-        leaveSlide,
-        { x: CARD3_X[1], y: 1.15, w: CARD3_W, h: CARD3_H },
-        "5DCAA5",
-        "Recruitment",
-        String(recruitment.overview.openRequisitions),
-        "Open requisitions"
-      )
-      const rows = [
-        ["Time to hire", recruitment.timeToHire.averageDays !== null ? `${recruitment.timeToHire.averageDays} days` : "N/A"],
-        ["Offer acceptance", recruitment.offerStats.acceptanceRate !== null ? `${recruitment.offerStats.acceptanceRate}%` : "N/A"],
+      const slide = deck.content("Executive Summary", "The period at a glance.")
+      const tileW = (W - 0.3 * 3) / 4
+      const tiles: [string, string, string, string][] = [
+        [DECK.palette[0], "Active employees", num(bundle.totalStaff.activeCount).toLocaleString("en-GB"), `${num(bundle.totalStaff.newJoined)} joined · ${num(bundle.totalStaff.exited)} exited`],
+        [DECK.palette[1], "Attrition rate", `${num(bundle.attritionRate.rate)}%`, `${num(bundle.attritionRate.exits)} exits in the period`],
+        [DECK.palette[2], "Position fill rate", `${num(bundle.positionFillRate.fillRate)}%`, `${num(bundle.positionFillRate.filled)} of ${num(bundle.positionFillRate.total)} filled`],
+        [DECK.palette[3], "Leave utilization", `${num(bundle.leaveUtilization.utilizationPercent)}%`, `${num(bundle.leaveUtilization.totalTaken)} of ${num(bundle.leaveUtilization.totalEntitlement)} days`],
       ]
-      rows.forEach(([label, value], i) => {
-        const rowY = body.y + 0.15 + i * 0.55
-        leaveSlide.addText(label, { x: body.x, y: rowY, w: body.w, h: 0.22, fontSize: 8.5, color: "888888" })
-        leaveSlide.addText(value, { x: body.x, y: rowY + 0.2, w: body.w, h: 0.3, fontSize: 15, bold: true, color: "1A1A1A" })
-      })
+      tiles.forEach(([accent, label, value, sub], i) => deck.kpi(slide, { x: M + i * (tileW + 0.3), y: TOP, w: tileW, h: 1.55 }, accent, label, value, sub))
+      const leftW = W * 0.55
+      const body = deck.panel(slide, { x: M, y: TOP + 1.85, w: leftW, h: 3.55 }, "Summary")
+      slide.addText(clean(this.buildExecutiveSummary(bundle)), { x: body.x, y: body.y, w: body.w, h: body.h, fontFace: DECK.fonts.body, fontSize: 17, color: DECK.colors.text, valign: "middle", lineSpacingMultiple: 1.15, fit: "shrink" })
+      const standout = deck.panel(slide, { x: M + leftW + 0.3, y: TOP + 1.85, w: W - leftW - 0.3, h: 3.55 }, "What stands out")
+      deck.numberedList(slide, standout, this.buildInsights(bundle).slice(0, 3), DECK.palette[0])
     }
 
+    // ---- 2. Key metrics — the dashboard's six KPI cards.
+    this.addKeyMetricsSlide(deck, bundle)
+
+    // ---- 3. Workforce composition — departments (ranked) + bands (donut).
     {
-      const body = this.addKpiShell(
-        pptx,
-        leaveSlide,
-        { x: CARD3_X[2], y: 1.15, w: CARD3_W, h: CARD3_H },
-        "02A9DA",
-        "Learning",
-        `${bundle.learning.trainingCompletionRate}%`,
-        "Training completion rate"
+      const slide = deck.content("Workforce Composition", "Where people sit across the organization.")
+      const leftW = W * 0.58
+      const dept = deck.panel(slide, { x: M, y: TOP, w: leftW, h: 5.4 }, "Employees by department", "Largest first")
+      deck.rankedBars(
+        slide,
+        dept,
+        [...bundle.employeeDistribution].sort((a, b) => b.count - a.count).map((d) => ({ label: d.departmentName, value: d.count })),
+        { max: 12 }
       )
-      this.addGaugeDonut(pptx, leaveSlide, body.x + body.w / 2 - 0.6, body.y + 0.1, 1.2, bundle.learning.trainingCompletionRate, "02A9DA")
-      leaveSlide.addText(
-        bundle.learning.amlCompletionRate === null ? "AML compliance: not tracked" : `AML compliance: ${bundle.learning.amlCompletionRate}%`,
-        { x: body.x, y: body.y + 1.5, w: body.w, h: 0.3, fontSize: 9, align: "center", color: "666666" }
+      const band = deck.panel(slide, { x: M + leftW + 0.3, y: TOP, w: W - leftW - 0.3, h: 5.4 }, "Band distribution", "Employees with a band assigned")
+      deck.donut(
+        slide,
+        band,
+        bundle.bandDistribution.map((b) => ({ key: b.bandId, label: b.bandName, value: b.count })),
+        { centerLabel: "employees", colorOrder: [...bundle.bandDistribution].sort((a, b) => a.rank - b.rank).map((b) => b.bandId) }
       )
     }
 
-    const insightsSlide = pptx.addSlide()
-    insightsSlide.addText("Key HR Insights", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    insightsSlide.addText(
-      this.buildInsights(bundle)
-        .map((line) => ({ text: line, options: { bullet: true, breakLine: true } }))
-        .flatMap((item) => [item]),
-      { x: 0.5, y: 1.1, w: 9, h: 5, fontSize: 14, color: "333333", valign: "top" }
-    )
+    // ---- 4. Demographics — gender + contract type donuts, age columns.
+    {
+      const slide = deck.content("Employee Demographics", "Gender, contract type and age profile.")
+      const colW = (W - 0.6) / 3
+      const g = deck.panel(slide, { x: M, y: TOP, w: colW, h: 5.4 }, "Gender")
+      deck.donut(slide, g, bundle.demographics.genderDistribution.map((r) => ({ key: r.key, label: this.enumLabel(r.label), value: r.count })), { centerLabel: "employees", colorOrder: GENDER_ORDER })
+      const c = deck.panel(slide, { x: M + colW + 0.3, y: TOP, w: colW, h: 5.4 }, "Contract type")
+      deck.donut(slide, c, bundle.demographics.contractTypeDistribution.map((r) => ({ key: r.key, label: this.enumLabel(r.label), value: r.count })), { centerLabel: "employees", colorOrder: CONTRACT_ORDER })
+      const a = deck.panel(slide, { x: M + (colW + 0.3) * 2, y: TOP, w: colW, h: 5.4 }, "Age profile", bundle.averageAge.overall !== null ? `Average age ${bundle.averageAge.overall} years` : undefined)
+      deck.columns(slide, a, bundle.demographics.ageHistogram.map((r) => ({ label: r.bucket, value: r.count })), { color: DECK.palette[2] })
+    }
 
-    const recommendationsSlide = pptx.addSlide()
-    recommendationsSlide.addText("Recommendations", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    recommendationsSlide.addText("Auto-generated from configurable business-rule thresholds — review before circulating.", {
-      x: 0.4,
-      y: 0.85,
-      w: 9,
-      fontSize: 10,
-      italic: true,
-      color: "888888",
-    })
-    recommendationsSlide.addText(
-      this.buildRecommendations(bundle).map((line) => ({ text: line, options: { bullet: true, breakLine: true } })),
-      { x: 0.5, y: 1.3, w: 9, h: 4.8, fontSize: 14, color: "333333", valign: "top" }
-    )
+    // ---- 5. Hiring vs exits — combined chart + period totals.
+    {
+      const slide = deck.content("Hiring vs. Exit Trend", "Hires and exits per year, with net change. Organization filters apply; the period filter does not.")
+      const sideW = 2.6
+      const chart = deck.panel(slide, { x: M, y: TOP, w: W - sideW - 0.3, h: 5.4 })
+      if (hiringExitTrend) deck.hiringExitCombo(slide, chart, hiringExitTrend)
+      else deck.noData(slide, chart, "Hiring trend data could not be loaded.")
 
-    const output = await pptx.write({ outputType: "nodebuffer" })
-    return output as Buffer
+      const rows = hiringExitTrend ?? []
+      const hires = rows.reduce((s, r) => s + num(r.hires), 0)
+      const exits = rows.reduce((s, r) => s + num(r.exits), 0)
+      const sideX = M + W - sideW
+      deck.kpi(slide, { x: sideX, y: TOP, w: sideW, h: 1.6 }, DECK.series.hires, "Total hires", hires.toLocaleString("en-GB"), `${rows.length} year${rows.length === 1 ? "" : "s"} on record`)
+      deck.kpi(slide, { x: sideX, y: TOP + 1.9, w: sideW, h: 1.6 }, DECK.series.exits, "Total exits", exits.toLocaleString("en-GB"))
+      deck.kpi(slide, { x: sideX, y: TOP + 3.8, w: sideW, h: 1.6 }, DECK.series.net, "Net change", `${hires - exits > 0 ? "+" : ""}${(hires - exits).toLocaleString("en-GB")}`)
+    }
+
+    // ---- 6. Exits — reasons donut + yearly exits.
+    {
+      const slide = deck.content("Exits", `${num(bundle.exitSummary.totalExits)} exits in the selected period.`)
+      const half = (W - 0.3) / 2
+      const reasons = deck.panel(slide, { x: M, y: TOP, w: half, h: 4.6 }, "Exit reasons")
+      deck.donut(slide, reasons, bundle.exitSummary.byReason.map((r) => ({ key: r.key, label: r.label, value: r.count })), { centerLabel: "exits" })
+      const trend = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: 4.6 }, "Exits per year")
+      deck.columns(slide, trend, bundle.exitSummary.trend.map((t) => ({ label: String(t.year), value: t.exits })), { color: DECK.series.exits, name: "Exits" })
+      deck.takeaway(slide, this.buildInsights(bundle).slice(0, 1))
+    }
+
+    // ---- 7. Position fill rate — worst departments first, status colored.
+    {
+      const slide = deck.content("Position Fill Rate", "Current org structure — not affected by the date filter.")
+      const sideW = 3.0
+      const panel = deck.panel(slide, { x: M, y: TOP, w: W - sideW - 0.3, h: 5.4 }, "Fill rate by department", "Lowest first · red < 50%, amber < 75%, green ≥ 75%")
+      deck.rankedBars(
+        slide,
+        panel,
+        [...bundle.positionFillRate.byDepartment]
+          .sort((a, b) => a.fillRate - b.fillRate)
+          .map((d) => ({ label: d.name, value: d.fillRate, color: DECK.status[fillRateTone(d.fillRate)[0]] })),
+        { name: "Fill rate", unit: "%", maxVal: 100, max: 12 }
+      )
+      const side = deck.panel(slide, { x: M + W - sideW, y: TOP, w: sideW, h: 5.4 }, "Overall")
+      deck.gauge(slide, side.x + (side.w - 2) / 2, side.y + 0.1, 2, bundle.positionFillRate.fillRate, DECK.palette[0])
+      deck.stats(slide, { x: side.x, y: side.y + 2.3, w: side.w, h: 1.2 }, [
+        ["Filled positions", num(bundle.positionFillRate.filled).toLocaleString("en-GB")],
+        ["Vacant positions", (num(bundle.positionFillRate.total) - num(bundle.positionFillRate.filled)).toLocaleString("en-GB")],
+      ])
+      if (num(bundle.positionFillRate.total) > 0) {
+        const [tone, label] = fillRateTone(num(bundle.positionFillRate.fillRate))
+        deck.pill(slide, { x: side.x, y: side.y + side.h - 0.35, w: side.w }, tone, label)
+      }
+    }
+
+    // ---- 8. Performance — bell curve + ratings by department.
+    {
+      const slide = deck.content("Performance", "Rating distribution against the expected curve, and average rating by department.")
+      const half = (W - 0.3) / 2
+      const perfRows = [...(bundle.performanceDistribution as { rank: number; label: string; actualPercentage: number; expectedPercentage: number | null }[])].sort((a, b) => a.rank - b.rank)
+      const curve = deck.panel(slide, { x: M, y: TOP, w: half, h: 5.4 }, "Distribution — actual vs. expected", "% of reviews per rating")
+      deck.lines(
+        slide,
+        curve,
+        perfRows.map((p) => p.label),
+        [
+          { name: "Expected %", values: perfRows.map((p) => p.expectedPercentage ?? 0), color: DECK.colors.faint },
+          { name: "Actual %", values: perfRows.map((p) => p.actualPercentage), color: DECK.palette[0] },
+        ],
+        { unit: "%" }
+      )
+      const ratings = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: 5.4 }, "Average rating by department", "Out of 5 · highest first")
+      if (ratingsByDepartment) {
+        deck.rankedBars(
+          slide,
+          ratings,
+          [...ratingsByDepartment].sort((a, b) => b.averageRating - a.averageRating).map((r) => ({ label: r.departmentName, value: r.averageRating })),
+          { name: "Avg. rating", maxVal: 5, color: DECK.palette[3], max: 12 }
+        )
+      } else {
+        deck.noData(slide, ratings, "Performance data could not be loaded.")
+      }
+    }
+
+    // ---- 9. Leave, recruitment & learning.
+    {
+      const slide = deck.content("Leave, Recruitment & Learning", "The three areas HR tracks alongside headcount.")
+      const colW = (W - 0.6) / 3
+      {
+        const body = deck.kpi(slide, { x: M, y: TOP, w: colW, h: 5.4 }, DECK.palette[0], "Leave utilization", `${num(bundle.leaveUtilization.utilizationPercent)}%`, `${num(bundle.leaveUtilization.totalTaken)} of ${num(bundle.leaveUtilization.totalEntitlement)} days used`)
+        deck.gauge(slide, body.x + (body.w - 2) / 2, body.y + 0.2, 2, bundle.leaveUtilization.utilizationPercent, DECK.palette[0])
+        deck.stats(slide, { x: body.x, y: body.y + 2.45, w: body.w, h: 0.6 }, [["On leave now", `${num(bundle.leaveUtilization.currentlyOnLeaveCount)} employees`]])
+        if (num(bundle.leaveUtilization.totalEntitlement) > 0) {
+          const [tone, label] = leaveTone(num(bundle.leaveUtilization.utilizationPercent))
+          deck.pill(slide, { x: body.x, y: body.y + body.h - 0.35, w: body.w }, tone, label)
+        }
+      }
+      {
+        const body = deck.kpi(slide, { x: M + colW + 0.3, y: TOP, w: colW, h: 5.4 }, DECK.palette[1], "Recruitment", recruitment ? num(recruitment.overview.openRequisitions).toLocaleString("en-GB") : "—", "Open requisitions")
+        if (recruitment) {
+          deck.stats(slide, { x: body.x, y: body.y + 0.2, w: body.w, h: 1.8 }, [
+            ["Average time to hire", recruitment.timeToHire.averageDays !== null ? `${recruitment.timeToHire.averageDays} days` : "Not enough data"],
+            ["Offer acceptance rate", recruitment.offerStats.acceptanceRate !== null ? `${recruitment.offerStats.acceptanceRate}%` : "Not enough data"],
+          ])
+        } else {
+          deck.noData(slide, body, "Recruitment data could not be loaded.")
+        }
+      }
+      {
+        const body = deck.kpi(slide, { x: M + (colW + 0.3) * 2, y: TOP, w: colW, h: 5.4 }, DECK.palette[2], "Learning", `${num(bundle.learning.trainingCompletionRate)}%`, "Training completion rate")
+        deck.gauge(slide, body.x + (body.w - 2) / 2, body.y + 0.2, 2, bundle.learning.trainingCompletionRate, DECK.palette[2])
+        deck.stats(slide, { x: body.x, y: body.y + 2.45, w: body.w, h: 0.6 }, [["AML compliance", bundle.learning.amlCompletionRate === null ? "Not tracked" : `${bundle.learning.amlCompletionRate}%`]])
+      }
+    }
+
+    // ---- 10. Insights & recommendations.
+    {
+      const slide = deck.content("Insights & Recommendations", "Generated from business-rule thresholds — review before circulating.")
+      const half = (W - 0.3) / 2
+      const insights = deck.panel(slide, { x: M, y: TOP, w: half, h: 5.4 }, "Key insights")
+      deck.numberedList(slide, insights, this.buildInsights(bundle).slice(0, 4), DECK.palette[0])
+      const recs = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: 5.4 }, "Recommendations")
+      deck.numberedList(slide, recs, this.buildRecommendations(bundle).slice(0, 4), DECK.palette[2])
+    }
+
+    return deck.toBuffer()
   }
 
-  /** Rounded card shell (border, colored accent strip, icon dot, label,
-   *  headline value, subtitle) shared by every Key Metrics card — mirrors
-   *  KpiShell in the dashboard's kpi-cards.tsx. Callers draw whatever
-   *  card-specific mid-section content they need (segmented bar, mini bars,
-   *  gauge, etc.) into the returned body box, then optionally addPill(). */
-  private addKpiShell(
-    pptx: PptxGenJS,
-    slide: PptxGenJS.Slide,
-    box: { x: number; y: number; w: number; h: number },
-    accentHex: string,
-    label: string,
-    value: string,
-    subtitle: string
-  ): { x: number; y: number; w: number; h: number } {
-    const { x, y, w, h } = box
-    slide.addShape(pptx.ShapeType.roundRect, { x, y, w, h, rectRadius: 0.06, fill: { color: "FFFFFF" }, line: { color: "E5E7EB", width: 0.75 } })
-    slide.addShape(pptx.ShapeType.rect, { x: x + 0.02, y, w: w - 0.04, h: 0.05, fill: { color: accentHex } })
-    slide.addText(label.toUpperCase(), { x: x + 0.15, y: y + 0.14, w: w - 0.65, h: 0.22, fontSize: 8.5, bold: true, color: "666666", charSpacing: 1 })
-    slide.addShape(pptx.ShapeType.ellipse, { x: x + w - 0.48, y: y + 0.12, w: 0.3, h: 0.3, fill: { color: accentHex, transparency: 82 }, line: { type: "none" } })
-    slide.addText(value, { x: x + 0.15, y: y + 0.42, w: w - 0.3, h: 0.46, fontSize: 21, bold: true, color: "1A1A1A" })
-    slide.addText(subtitle, { x: x + 0.15, y: y + 0.88, w: w - 0.3, h: 0.3, fontSize: 8, color: "666666" })
-    return { x: x + 0.15, y: y + 1.22, w: w - 0.3, h: h - 1.55 }
+  /** "MALE" → "Male", "GRADUATE_TRAINEE" → "Graduate trainee". */
+  private enumLabel(value: string): string {
+    const text = String(value ?? "").replace(/_/g, " ").toLowerCase()
+    return text.charAt(0).toUpperCase() + text.slice(1)
   }
 
-  /** Status pill at the bottom of a card — mirrors attritionPill()/
-   *  fillRatePill()/leaveUtilizationPill() in kpi-cards.tsx (same three
-   *  tones, same thresholds are applied by the caller before calling this). */
-  private addPill(pptx: PptxGenJS, slide: PptxGenJS.Slide, box: { x: number; y: number; w: number }, tone: "good" | "warn" | "bad", text: string) {
-    const tones = {
-      good: { bg: "5DCAA5", text: "2F6E56" },
-      warn: { bg: "02A9DA", text: "6B4E06" },
-      bad: { bg: "D4537E", text: "8A2C46" },
-    }[tone]
-    slide.addShape(pptx.ShapeType.roundRect, { x: box.x, y: box.y, w: box.w, h: 0.3, rectRadius: 0.05, fill: { color: tones.bg, transparency: 82 }, line: { type: "none" } })
-    slide.addText(text, { x: box.x, y: box.y, w: box.w, h: 0.3, fontSize: 8, bold: true, align: "center", valign: "middle", color: tones.text })
-  }
+  /** Key Metrics — the dashboard's six KPI cards (kpi-cards.tsx) in a 3×2 grid. */
+  private addKeyMetricsSlide(deck: HrDeck, bundle: ExportBundle) {
+    const slide = deck.content("Key Metrics", "Headline workforce numbers for the selected filters.")
+    const M = DECK.marginX
+    const W = DECK.width - M * 2
+    const cardW = (W - 0.6) / 3
+    const cardH = 2.6
+    const box = (i: number) => ({ x: M + (i % 3) * (cardW + 0.3), y: DECK.contentTop + Math.floor(i / 3) * (cardH + 0.25), w: cardW, h: cardH })
 
-  /** Small ring "gauge" for the two percent-of-a-whole cards (Fill Rate,
-   *  Leave Utilization) — a native doughnut chart standing in for the
-   *  dashboard's hand-drawn SVG radial gauge, with the percentage overlaid
-   *  as plain text since pptxgenjs doughnut charts don't support a center
-   *  label natively. */
-  private addGaugeDonut(pptx: PptxGenJS, slide: PptxGenJS.Slide, x: number, y: number, size: number, percent: number, colorHex: string) {
-    slide.addChart(pptx.ChartType.doughnut, [{ name: "Value", labels: ["Filled", "Remaining"], values: [percent, Math.max(0, 100 - percent)] }], {
-      x,
-      y,
-      w: size,
-      h: size,
-      chartColors: [colorHex, "EDEDED"],
-      showLegend: false,
-      showTitle: false,
-      showValue: false,
-      showPercent: false,
-      dataBorder: { pt: 1, color: "FFFFFF" },
-      holeSize: 68,
-    })
-    slide.addText(`${Math.round(percent)}%`, { x, y: y + size / 2 - 0.15, w: size, h: 0.3, fontSize: 11, bold: true, align: "center", color: "1A1A1A" })
-  }
-
-  /** "Key Metrics" slide — 6 KPI cards in a 2x3 grid reproducing the
-   *  dashboard's KpiCards component (client/app/admin/hr-analytics/kpi-cards.tsx):
-   *  same 6 metrics, same accent colors, same per-card mini-visualization and
-   *  status pill, so the exported deck reads as a direct snapshot of what's
-   *  on screen instead of a plain metric/value table. */
-  private addKeyMetricsSlide(pptx: PptxGenJS, bundle: ExportBundle) {
-    const slide = pptx.addSlide()
-    slide.addText("Key Metrics", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-    slide.addText("Headline workforce numbers for the selected filters.", { x: 0.4, y: 0.68, fontSize: 11, color: "666666" })
-
-    const CARD_W = 2.9333
-    const CARD_H = 3.0
-    const COLS_X = [0.4, 3.5333, 6.6667]
-    const ROWS_Y = [1.05, 4.15]
-    const box = (index: number) => ({ x: COLS_X[index % 3], y: ROWS_Y[Math.floor(index / 3)], w: CARD_W, h: CARD_H })
-
-    const notActive = bundle.totalStaff.exited
-    const totalHeadcount = bundle.totalStaff.activeCount + notActive
+    const notActive = num(bundle.totalStaff.exited)
     const male = bundle.demographics.genderDistribution.find((g) => g.key === "MALE")?.count ?? 0
     const female = bundle.demographics.genderDistribution.find((g) => g.key === "FEMALE")?.count ?? 0
 
-    // Card 1 — Staff Headcount (gold)
     {
-      const body = this.addKpiShell(pptx, slide, box(0), "02A9DA", "Staff Headcount", totalHeadcount.toLocaleString(), `${bundle.totalStaff.activeCount} active · ${notActive} not active`)
-      const total = male + female || 1
-      const maleW = body.w * (male / total)
-      slide.addShape(pptx.ShapeType.rect, { x: body.x, y: body.y, w: maleW, h: 0.14, fill: { color: "0A2647" }, line: { type: "none" } })
-      slide.addShape(pptx.ShapeType.rect, { x: body.x + maleW, y: body.y, w: Math.max(0, body.w - maleW), h: 0.14, fill: { color: "D4537E" }, line: { type: "none" } })
-      slide.addText(`♂ ${male} male`, { x: body.x, y: body.y + 0.24, w: body.w / 2, h: 0.25, fontSize: 8.5, color: "666666" })
-      slide.addText(`♀ ${female} female`, { x: body.x + body.w / 2, y: body.y + 0.24, w: body.w / 2, h: 0.25, fontSize: 8.5, color: "666666", align: "right" })
+      const body = deck.kpi(slide, box(0), DECK.palette[0], "Staff headcount", (num(bundle.totalStaff.activeCount) + notActive).toLocaleString("en-GB"), `${num(bundle.totalStaff.activeCount)} active · ${notActive} not active`)
+      deck.splitBar(slide, { x: body.x, y: body.y + 0.15, w: body.w }, { label: "Male", value: male, color: DECK.palette[0] }, { label: "Female", value: female, color: DECK.palette[1] })
     }
-
-    // Card 2 — Average Age (purple)
     {
-      const ageHistogram = bundle.demographics.ageHistogram
-      const body = this.addKpiShell(
-        pptx,
-        slide,
-        box(1),
-        "7F77DD",
-        "Average Age",
-        bundle.averageAge.overall !== null ? `${bundle.averageAge.overall} yrs` : "—",
-        `Across ${bundle.averageAge.byDepartment.length} department${bundle.averageAge.byDepartment.length === 1 ? "" : "s"}`
-      )
-      const maxCount = Math.max(1, ...ageHistogram.map((a) => a.count))
-      const slotW = body.w / Math.max(1, ageHistogram.length)
-      const maxBarH = 0.45
-      ageHistogram.forEach((bucket, i) => {
-        const barH = bucket.count === 0 ? 0 : 0.06 + (bucket.count / maxCount) * (maxBarH - 0.06)
-        const slotX = body.x + i * slotW
-        slide.addText(String(bucket.count), { x: slotX, y: body.y, w: slotW, h: 0.2, fontSize: 9, bold: true, align: "center", color: "1A1A1A" })
-        slide.addShape(pptx.ShapeType.rect, {
-          x: slotX + slotW * 0.3,
-          y: body.y + 0.22 + (maxBarH - barH),
-          w: slotW * 0.4,
-          h: Math.max(0.02, barH),
-          fill: { color: "7F77DD" },
-          line: { type: "none" },
-        })
-        slide.addText(bucket.bucket, { x: slotX, y: body.y + 0.22 + maxBarH + 0.04, w: slotW, h: 0.3, fontSize: 6.5, align: "center", color: "666666" })
+      const body = deck.kpi(slide, box(1), DECK.palette[3], "Average age", bundle.averageAge.overall !== null ? `${bundle.averageAge.overall} yrs` : "—", `Across ${bundle.averageAge.byDepartment.length} departments`)
+      const buckets = bundle.demographics.ageHistogram
+      const slotW = body.w / Math.max(1, buckets.length)
+      buckets.forEach((b, i) => {
+        slide.addText(
+          [
+            { text: num(b.count).toLocaleString("en-GB"), options: { bold: true, color: DECK.colors.text, fontSize: 12, breakLine: true } },
+            { text: clean(b.bucket), options: { color: DECK.colors.muted, fontSize: 8.5 } },
+          ],
+          { x: body.x + i * slotW, y: body.y + 0.05, w: slotW, h: 0.6, fontFace: DECK.fonts.body, align: "center", valign: "middle" }
+        )
       })
     }
-
-    // Card 3 — Band Distribution (mint)
     {
-      const bandTotal = bundle.bandDistribution.reduce((sum, b) => sum + b.count, 0)
-      const topBands = [...bundle.bandDistribution].sort((a, b) => b.count - a.count).slice(0, 4)
-      const body = this.addKpiShell(pptx, slide, box(2), "5DCAA5", "Band Distribution", bandTotal.toLocaleString(), "Employees with a band assigned")
-      const labelW = 0.85
-      const pctW = 0.4
-      const barW = body.w - labelW - pctW
-      topBands.forEach((band, i) => {
-        const rowY = body.y + i * 0.3
-        slide.addText(band.bandName, { x: body.x, y: rowY, w: labelW, h: 0.22, fontSize: 7.5, color: "666666" })
-        slide.addShape(pptx.ShapeType.roundRect, { x: body.x + labelW, y: rowY + 0.16, w: barW, h: 0.08, rectRadius: 0.04, fill: { color: "E5E7EB" }, line: { type: "none" } })
-        slide.addShape(pptx.ShapeType.roundRect, {
-          x: body.x + labelW,
-          y: rowY + 0.16,
-          w: Math.max(0.04, barW * (band.percent / 100)),
-          h: 0.08,
-          rectRadius: 0.04,
-          fill: { color: "5DCAA5" },
-          line: { type: "none" },
-        })
-        slide.addText(`${band.percent}%`, { x: body.x + labelW + barW, y: rowY, w: pctW, h: 0.22, fontSize: 7.5, align: "right", color: "666666" })
+      const bandTotal = bundle.bandDistribution.reduce((s, b) => s + num(b.count), 0)
+      const body = deck.kpi(slide, box(2), DECK.palette[2], "Band distribution", bandTotal.toLocaleString("en-GB"), "Employees with a band assigned")
+      deck.donut(slide, { x: body.x, y: body.y, w: body.w, h: Math.min(1.05, body.h) }, bundle.bandDistribution.map((b) => ({ key: b.bandId, label: b.bandName, value: b.count })), {
+        maxSlices: 4,
+        colorOrder: [...bundle.bandDistribution].sort((a, b) => a.rank - b.rank).map((b) => b.bandId),
       })
     }
-
-    // Card 4 — Attrition Rate (pink)
     {
-      const retainedPercent = Math.max(0, Math.round((100 - bundle.attritionRate.rate) * 10) / 10)
-      const voluntaryExits = bundle.exitSummary.byReason.find((r) => r.key === "RESIGNATION")?.count ?? 0
-      const body = this.addKpiShell(
-        pptx,
-        slide,
-        box(3),
-        "D4537E",
-        "Attrition Rate",
-        `${bundle.attritionRate.rate}%`,
-        `${bundle.attritionRate.exits} exits · ${retainedPercent}% retained`
-      )
-      slide.addText("Voluntary exits", { x: body.x, y: body.y, w: body.w / 2, h: 0.2, fontSize: 8, color: "888888" })
-      slide.addText(String(voluntaryExits), { x: body.x, y: body.y + 0.2, w: body.w / 2, h: 0.3, fontSize: 13, bold: true, color: "1A1A1A" })
-      slide.addText("YoY change", { x: body.x + body.w / 2, y: body.y, w: body.w / 2, h: 0.2, fontSize: 8, color: "888888" })
-      const yoy = bundle.attritionRate.changePercent
-      slide.addText(`${yoy > 0 ? "+" : ""}${yoy}%`, {
-        x: body.x + body.w / 2,
-        y: body.y + 0.2,
-        w: body.w / 2,
-        h: 0.3,
-        fontSize: 13,
-        bold: true,
-        color: yoy > 0 ? "D4537E" : "5DCAA5",
-      })
-      const rate = bundle.attritionRate.rate
-      const pill = rate >= 15 ? ({ tone: "bad", text: "● High — review urgently" } as const) : rate >= 8 ? ({ tone: "warn", text: "● Moderate — monitor" } as const) : ({ tone: "good", text: "✓ Healthy attrition" } as const)
-      this.addPill(pptx, slide, { x: body.x, y: body.y + body.h - 0.32, w: body.w }, pill.tone, pill.text)
+      const rate = num(bundle.attritionRate.rate)
+      const voluntary = bundle.exitSummary.byReason.find((r) => r.key === "RESIGNATION")?.count ?? 0
+      const body = deck.kpi(slide, box(3), DECK.palette[4], "Attrition rate", `${rate}%`, `${num(bundle.attritionRate.exits)} exits · ${Math.max(0, Math.round((100 - rate) * 10) / 10)}% retained`)
+      const yoy = num(bundle.attritionRate.changePercent)
+      slide.addText(`Voluntary exits: ${voluntary}   ·   vs. last year: ${yoy > 0 ? "+" : ""}${yoy} pts`, { x: body.x, y: body.y, w: body.w, h: 0.3, fontFace: DECK.fonts.body, fontSize: 10, color: DECK.colors.muted, fit: "shrink" })
+      const [tone, label] = attritionTone(rate)
+      deck.pill(slide, { x: body.x, y: body.y + body.h - 0.3, w: body.w }, tone, label)
     }
-
-    // Card 5 — Fill Rate (orange)
     {
-      const vacant = bundle.positionFillRate.total - bundle.positionFillRate.filled
-      const body = this.addKpiShell(
-        pptx,
-        slide,
-        box(4),
-        "D85A30",
-        "Fill Rate",
-        `${bundle.positionFillRate.fillRate}%`,
-        `${bundle.positionFillRate.filled} of ${bundle.positionFillRate.total} positions filled`
-      )
-      this.addGaugeDonut(pptx, slide, body.x, body.y, 1.1, bundle.positionFillRate.fillRate, "D85A30")
-      slide.addText(`${bundle.positionFillRate.filled} filled`, { x: body.x + 1.2, y: body.y + 0.3, w: body.w - 1.2, h: 0.25, fontSize: 8.5, color: "666666" })
-      slide.addText(`${vacant} vacant`, { x: body.x + 1.2, y: body.y + 0.6, w: body.w - 1.2, h: 0.25, fontSize: 8.5, color: "666666" })
-      const fillRate = bundle.positionFillRate.fillRate
-      const pill =
-        fillRate < 50
-          ? ({ tone: "bad", text: "● Critical vacancies" } as const)
-          : fillRate < 75
-            ? ({ tone: "warn", text: "● Some vacancies — plan hiring" } as const)
-            : ({ tone: "good", text: "✓ Well staffed" } as const)
-      this.addPill(pptx, slide, { x: body.x, y: body.y + body.h - 0.32, w: body.w }, pill.tone, pill.text)
+      const rate = num(bundle.positionFillRate.fillRate)
+      const total = num(bundle.positionFillRate.total)
+      const body = deck.kpi(slide, box(4), DECK.palette[1], "Fill rate", `${rate}%`, `${num(bundle.positionFillRate.filled)} of ${total} positions filled`)
+      deck.gauge(slide, body.x, body.y - 0.05, 0.72, rate, DECK.palette[1])
+      deck.stats(slide, { x: body.x + 0.95, y: body.y - 0.05, w: body.w - 0.95, h: 0.72 }, [["Vacant positions", (total - num(bundle.positionFillRate.filled)).toLocaleString("en-GB")]])
+      if (total > 0) {
+        const [tone, label] = fillRateTone(rate)
+        deck.pill(slide, { x: body.x, y: body.y + body.h - 0.3, w: body.w }, tone, label)
+      }
     }
-
-    // Card 6 — Leave Utilization (navy)
     {
-      const body = this.addKpiShell(
-        pptx,
-        slide,
-        box(5),
-        "0A2647",
-        "Leave Utilization",
-        `${bundle.leaveUtilization.utilizationPercent}%`,
-        `${bundle.leaveUtilization.totalTaken} of ${bundle.leaveUtilization.totalEntitlement} days used`
-      )
-      this.addGaugeDonut(pptx, slide, body.x, body.y, 1.1, bundle.leaveUtilization.utilizationPercent, "0A2647")
-      slide.addText(`On leave now: ${bundle.leaveUtilization.currentlyOnLeaveCount}`, { x: body.x + 1.2, y: body.y + 0.4, w: body.w - 1.2, h: 0.4, fontSize: 8.5, color: "666666" })
-      const utilization = bundle.leaveUtilization.utilizationPercent
-      const pill =
-        utilization >= 80
-          ? ({ tone: "bad", text: "● High usage — check coverage" } as const)
-          : utilization < 40
-            ? ({ tone: "warn", text: "● Low usage — encourage leave" } as const)
-            : ({ tone: "good", text: "✓ Healthy utilization" } as const)
-      this.addPill(pptx, slide, { x: body.x, y: body.y + body.h - 0.32, w: body.w }, pill.tone, pill.text)
+      const p = num(bundle.leaveUtilization.utilizationPercent)
+      const body = deck.kpi(slide, box(5), DECK.palette[5], "Leave utilization", `${p}%`, `${num(bundle.leaveUtilization.totalTaken)} of ${num(bundle.leaveUtilization.totalEntitlement)} days used`)
+      deck.gauge(slide, body.x, body.y - 0.05, 0.72, p, DECK.palette[5])
+      deck.stats(slide, { x: body.x + 0.95, y: body.y - 0.05, w: body.w - 0.95, h: 0.72 }, [["On leave now", `${num(bundle.leaveUtilization.currentlyOnLeaveCount)} employees`]])
+      if (num(bundle.leaveUtilization.totalEntitlement) > 0) {
+        const [tone, label] = leaveTone(p)
+        deck.pill(slide, { x: body.x, y: body.y + body.h - 0.3, w: body.w }, tone, label)
+      }
     }
-  }
-
-  /** Cover slide shared by generatePptx() and generateCustomPptx() —
-   *  addImage() needs a real file on disk (unlike doc.image() above, which
-   *  can accept a Buffer, pptxgenjs's image path option is the simplest
-   *  route here since resolveLogoPath() already resolves to one), falling
-   *  back to a drawn navy badge with "NCBA" text when the asset is missing. */
-  private addCoverSlide(pptx: PptxGenJS, cover: ReportCoverInfo, title = cover.reportTitle) {
-    const slide = pptx.addSlide()
-    slide.background = { color: "FFFFFF" }
-    slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: "100%", h: 0.12, fill: { color: REPORT_THEME.colors.gold } })
-
-    const logoPath = resolveLogoPath()
-    if (logoPath) {
-      slide.addImage({ path: logoPath, x: 0.5, y: 0.6, w: 1.8, h: 0.7 })
-    } else {
-      slide.addShape(pptx.ShapeType.roundRect, { x: 0.5, y: 0.6, w: 1.6, h: 0.6, fill: { color: REPORT_THEME.colors.navy }, rectRadius: 0.08 })
-      slide.addText("NCBA", { x: 0.5, y: 0.6, w: 1.6, h: 0.6, fontSize: 18, bold: true, color: "FFFFFF", align: "center", valign: "middle" })
-    }
-
-    slide.addText("PEOPLE & CULTURE · WORKFORCE SNAPSHOT", { x: 0.5, y: 2.3, w: 9, h: 0.35, fontSize: 11, color: REPORT_THEME.colors.muted })
-    slide.addText(title, { x: 0.5, y: 2.65, w: 9, h: 0.9, fontSize: 30, bold: true, color: REPORT_THEME.colors.navy })
-    slide.addText(cover.periodLabel, { x: 0.5, y: 3.6, w: 9, h: 0.4, fontSize: 15, color: REPORT_THEME.colors.muted })
-    if (cover.departmentLabel) {
-      slide.addText(`Department: ${cover.departmentLabel}`, { x: 0.5, y: 4.0, w: 9, h: 0.35, fontSize: 13, color: REPORT_THEME.colors.muted })
-    }
-    slide.addText(`Date generated: ${cover.generatedAtLabel}`, { x: 0.5, y: 6.5, w: 9, h: 0.3, fontSize: 10, color: REPORT_THEME.colors.mutedLight })
-    slide.addText(`Generated by: ${cover.generatedByLabel}`, { x: 0.5, y: 6.8, w: 9, h: 0.3, fontSize: 10, color: REPORT_THEME.colors.mutedLight })
-    slide.addText("Prepared by NEXA by NCBA", { x: 0.5, y: 7.1, w: 9, h: 0.3, fontSize: 10, color: REPORT_THEME.colors.mutedLight })
   }
 
   // ==== Custom Report Builder ======================================================
@@ -1709,157 +1447,181 @@ export class HrAnalyticsExportService {
   }
 
   private async generateCustomPptx(bundle: CustomReportBundle, insights: Record<string, string[]>, recommendations: string[], cover: ReportCoverInfo): Promise<Buffer> {
-    const pptx = new PptxGenJS()
-    pptx.defineLayout({ name: "A4", width: 10, height: 7.5 })
-    pptx.layout = "A4"
+    const deck = new HrDeck({
+      title: "Custom HR Report",
+      author: cover.generatedByLabel,
+      footer: `NCBA · Custom HR Report · ${cover.periodLabel}${cover.departmentLabel ? ` · ${cover.departmentLabel}` : ""}`,
+    })
+    const M = DECK.marginX
+    const W = DECK.width - M * 2
+    const TOP = DECK.contentTop
+    const half = (W - 0.3) / 2
+    // Panels stop above the takeaway strip each section ends with.
+    const PANEL_H = 4.6
 
-    this.addCoverSlide(pptx, cover, "Custom HR Report")
-
-    /** Every section gets a data slide (table or chart) plus, when a
-     *  narrative insight exists for it, a second slide with bullet points —
-     *  same "Key HR Insights" pattern as the fixed-format export, just
-     *  scoped per-section instead of one shared slide at the end. */
-    const addInsightsSlide = (title: string, key: string) => {
-      const lines = insights[key]
-      if (!lines?.length) return
-      const slide = pptx.addSlide()
-      slide.addText(`${title} — Insights`, { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addText(
-        lines.map((line) => ({ text: line, options: { bullet: true, breakLine: true } })),
-        { x: 0.5, y: 1.1, w: 9, h: 5, fontSize: 14, color: "333333" }
-      )
-    }
+    deck.cover({
+      eyebrow: "People & Culture · Custom report",
+      title: "Custom HR Report",
+      period: cover.periodLabel,
+      department: cover.departmentLabel,
+      generatedAt: cover.generatedAtLabel,
+      generatedBy: cover.generatedByLabel,
+    })
 
     if (bundle.overview) {
-      const slide = pptx.addSlide()
-      slide.addText("Overview & Headcount", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addTable(
-        [
-          tableRow(["Metric", "Value"]),
-          tableRow(["Total Active Staff", String(bundle.overview.totalStaff.activeCount)]),
-          tableRow(["New Joiners (period)", String(bundle.overview.totalStaff.newJoined)]),
-          tableRow(["Exits (period)", String(bundle.overview.totalStaff.exited)]),
-          tableRow(["Average Age", String(bundle.overview.averageAge.overall ?? "N/A")]),
-        ],
-        { x: 0.4, y: 1.0, w: 9, colW: [5, 4], fontSize: 12, border: { type: "solid", color: "CCCCCC", pt: 0.5 } }
-      )
-      addInsightsSlide("Overview & Headcount", "overview")
+      const o = bundle.overview
+      const slide = deck.content("Overview & Headcount", "Headcount movement in the selected period.")
+      const tileW = (half - 0.3) / 2
+      const tiles: [string, string, string][] = [
+        [DECK.palette[0], "Active staff", num(o.totalStaff.activeCount).toLocaleString("en-GB")],
+        [DECK.series.hires, "New joiners", num(o.totalStaff.newJoined).toLocaleString("en-GB")],
+        [DECK.series.exits, "Exits", num(o.totalStaff.exited).toLocaleString("en-GB")],
+        [DECK.palette[3], "Average age", o.averageAge.overall !== null ? `${o.averageAge.overall} yrs` : "—"],
+      ]
+      tiles.forEach(([accent, label, value], i) => deck.kpi(slide, { x: M + (i % 2) * (tileW + 0.3), y: TOP + Math.floor(i / 2) * 2.35, w: tileW, h: 2.1 }, accent, label, value))
+      const band = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: PANEL_H }, "Band distribution")
+      deck.donut(slide, band, o.bandDistribution.map((b) => ({ key: b.bandId, label: b.bandName, value: b.count })), {
+        centerLabel: "employees",
+        colorOrder: [...o.bandDistribution].sort((a, b) => a.rank - b.rank).map((b) => b.bandId),
+      })
+      deck.takeaway(slide, insights.overview)
     }
 
     if (bundle.demographics) {
-      const slide = pptx.addSlide()
-      slide.addText("Gender Report", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addChart(
-        pptx.ChartType.doughnut,
-        [{ name: "Employees", labels: bundle.demographics.genderDistribution.map((g) => g.label), values: bundle.demographics.genderDistribution.map((g) => g.count) }],
-        { x: 1.5, y: 1.0, w: 7, h: 5.5 }
-      )
-      addInsightsSlide("Gender Report", "demographics")
+      const d = bundle.demographics
+      const slide = deck.content("Gender Report", "Gender, contract type and age profile.")
+      const colW = (W - 0.6) / 3
+      const g = deck.panel(slide, { x: M, y: TOP, w: colW, h: PANEL_H }, "Gender")
+      deck.donut(slide, g, d.genderDistribution.map((r) => ({ key: r.key, label: this.enumLabel(r.label), value: r.count })), { centerLabel: "employees", colorOrder: GENDER_ORDER })
+      const c = deck.panel(slide, { x: M + colW + 0.3, y: TOP, w: colW, h: PANEL_H }, "Contract type")
+      deck.donut(slide, c, d.contractTypeDistribution.map((r) => ({ key: r.key, label: this.enumLabel(r.label), value: r.count })), { centerLabel: "employees", colorOrder: CONTRACT_ORDER })
+      const a = deck.panel(slide, { x: M + (colW + 0.3) * 2, y: TOP, w: colW, h: PANEL_H }, "Age profile")
+      deck.columns(slide, a, d.ageHistogram.map((r) => ({ label: r.bucket, value: r.count })), { color: DECK.palette[2] })
+      deck.takeaway(slide, insights.demographics)
     }
 
     if (bundle.departments) {
-      const slide = pptx.addSlide()
-      slide.addText("Departments", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addChart(
-        pptx.ChartType.bar,
-        [{ name: "Employees", labels: bundle.departments.employeeDistribution.map((d) => d.departmentName), values: bundle.departments.employeeDistribution.map((d) => d.count) }],
-        { x: 0.5, y: 1.0, w: 9, h: 5.5 }
-      )
-      addInsightsSlide("Departments", "departments")
+      const { employeeDistribution, orgStructure } = bundle.departments
+      const slide = deck.content("Departments", "Headcount by department and function.")
+      const leftW = W * 0.56
+      const dept = deck.panel(slide, { x: M, y: TOP, w: leftW, h: PANEL_H }, "Employees by department", "Largest first")
+      deck.rankedBars(slide, dept, [...employeeDistribution].sort((a, b) => b.count - a.count).map((r) => ({ label: r.departmentName, value: r.count })), { max: 10 })
+      const fn = deck.panel(slide, { x: M + leftW + 0.3, y: TOP, w: W - leftW - 0.3, h: PANEL_H }, "Employees by function", `${num(orgStructure.managersVsIndividualContributors.managers)} managers · avg. span of control ${num(orgStructure.averageSpanOfControl)}`)
+      deck.donut(slide, fn, orgStructure.byFunction.map((r) => ({ key: r.key, label: r.label, value: r.count })), { centerLabel: "employees" })
+      deck.takeaway(slide, insights.departments)
     }
 
     if (bundle.positions) {
-      const slide = pptx.addSlide()
-      slide.addText("Positions — Fill Rate by Department", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addChart(
-        pptx.ChartType.bar,
-        [{ name: "Fill Rate %", labels: bundle.positions.byDepartment.map((d) => String(d.name)), values: bundle.positions.byDepartment.map((d) => Number(d.fillRate)) }],
-        { x: 0.5, y: 1.0, w: 9, h: 5.5 }
+      const p = bundle.positions
+      const slide = deck.content("Positions — Fill Rate", "Current org structure — not affected by the date range.")
+      const sideW = 3.0
+      const panel = deck.panel(slide, { x: M, y: TOP, w: W - sideW - 0.3, h: PANEL_H }, "Fill rate by department", "Lowest first · red < 50%, amber < 75%, green ≥ 75%")
+      deck.rankedBars(
+        slide,
+        panel,
+        [...p.byDepartment].sort((a, b) => num(a.fillRate) - num(b.fillRate)).map((r) => ({ label: String(r.name), value: num(r.fillRate), color: DECK.status[fillRateTone(num(r.fillRate))[0]] })),
+        { name: "Fill rate", unit: "%", maxVal: 100, max: 10 }
       )
-      addInsightsSlide("Positions", "positions")
+      const side = deck.panel(slide, { x: M + W - sideW, y: TOP, w: sideW, h: PANEL_H }, "Overall")
+      deck.gauge(slide, side.x + (side.w - 1.9) / 2, side.y + 0.1, 1.9, p.fillRate, DECK.palette[0])
+      deck.stats(slide, { x: side.x, y: side.y + 2.15, w: side.w, h: 1.1 }, [
+        ["Filled", num(p.filled).toLocaleString("en-GB")],
+        ["Vacant", (num(p.total) - num(p.filled)).toLocaleString("en-GB")],
+      ])
+      deck.takeaway(slide, insights.positions)
     }
 
     if (bundle.leave) {
-      const slide = pptx.addSlide()
-      slide.addText("Leave Report", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addChart(
-        pptx.ChartType.bar,
-        [{ name: "Days Taken", labels: bundle.leave.summary.byType.map((t) => t.leaveTypeName), values: bundle.leave.summary.byType.map((t) => t.days) }],
-        { x: 0.5, y: 1.0, w: 9, h: 5.5 }
+      const { utilization, summary } = bundle.leave
+      const slide = deck.content("Leave Report", "Days taken by leave type, and overall utilization.")
+      const types = deck.panel(slide, { x: M, y: TOP, w: half, h: PANEL_H }, "Days taken by leave type")
+      deck.donut(
+        slide,
+        types,
+        (summary.byType as { leaveTypeName: string; days: number }[]).map((t) => ({ key: t.leaveTypeName, label: t.leaveTypeName, value: t.days })),
+        { centerLabel: "days" }
       )
-      addInsightsSlide("Leave Report", "leave")
+      const util = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: PANEL_H }, "Annual leave utilization")
+      deck.gauge(slide, util.x + (util.w - 2.2) / 2, util.y + 0.1, 2.2, utilization.utilizationPercent, DECK.palette[0])
+      deck.stats(slide, { x: util.x + util.w / 2 - 1.4, y: util.y + 2.5, w: 2.8, h: 1.1 }, [
+        ["Days taken / entitled", `${num(utilization.totalTaken)} / ${num(utilization.totalEntitlement)}`],
+        ["On leave now", `${num(utilization.currentlyOnLeaveCount)} employees`],
+      ])
+      deck.takeaway(slide, insights.leave)
     }
 
     if (bundle.performance) {
-      const slide = pptx.addSlide()
-      slide.addText("Performance Report", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addChart(
-        pptx.ChartType.bar,
-        [{ name: "% of reviews", labels: bundle.performance.distribution.map((p) => p.label), values: bundle.performance.distribution.map((p) => p.actualPercentage) }],
-        { x: 0.5, y: 1.0, w: 9, h: 5.5 }
+      const { distribution, byDepartment } = bundle.performance
+      const slide = deck.content("Performance Report", "Rating distribution and average rating by department.")
+      const rows = [...(distribution as { rank: number; label: string; actualPercentage: number; expectedPercentage: number | null }[])].sort((a, b) => a.rank - b.rank)
+      const curve = deck.panel(slide, { x: M, y: TOP, w: half, h: PANEL_H }, "Distribution — actual vs. expected", "% of reviews per rating")
+      deck.lines(
+        slide,
+        curve,
+        rows.map((r) => r.label),
+        [
+          { name: "Expected %", values: rows.map((r) => r.expectedPercentage ?? 0), color: DECK.colors.faint },
+          { name: "Actual %", values: rows.map((r) => r.actualPercentage), color: DECK.palette[0] },
+        ],
+        { unit: "%" }
       )
-      addInsightsSlide("Performance Report", "performance")
+      const ratings = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: PANEL_H }, "Average rating by department", "Out of 5 · highest first")
+      deck.rankedBars(
+        slide,
+        ratings,
+        [...(byDepartment as { departmentName: string; averageRating: number }[])].sort((a, b) => b.averageRating - a.averageRating).map((r) => ({ label: r.departmentName, value: r.averageRating })),
+        { name: "Avg. rating", maxVal: 5, color: DECK.palette[3], max: 10 }
+      )
+      deck.takeaway(slide, insights.performance)
     }
 
     if (bundle.exit) {
-      const slide = pptx.addSlide()
-      slide.addText("Exit Report", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addChart(
-        pptx.ChartType.bar,
-        [{ name: "Exits", labels: bundle.exit.byReason.map((r) => r.label), values: bundle.exit.byReason.map((r) => r.count) }],
-        { x: 0.5, y: 1.0, w: 9, h: 5.5 }
-      )
-      addInsightsSlide("Exit Report", "exit")
+      const e = bundle.exit
+      const slide = deck.content("Exit Report", `${num(e.totalExits)} exits in the selected period.`)
+      const reasons = deck.panel(slide, { x: M, y: TOP, w: half, h: PANEL_H }, "Exit reasons")
+      deck.donut(slide, reasons, e.byReason.map((r) => ({ key: r.key, label: r.label, value: r.count })), { centerLabel: "exits" })
+      const byType = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: PANEL_H }, "Exit type")
+      deck.donut(slide, byType, e.byType.map((r) => ({ key: r.key, label: r.label, value: r.count })), { centerLabel: "exits" })
+      deck.takeaway(slide, insights.exit)
     }
 
     if (bundle.turnover) {
-      const slide = pptx.addSlide()
-      slide.addText("Turnover & Retention", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addTable(
-        [
-          tableRow(["Metric", "Value"]),
-          tableRow(["Attrition Rate", `${bundle.turnover.rate}%`]),
-          tableRow(["Previous Year", `${bundle.turnover.previousYearRate}%`]),
-          tableRow(["Change vs Last Year", `${bundle.turnover.changePercent}%`]),
-          tableRow(["Exits this Period", String(bundle.turnover.exits)]),
-        ],
-        { x: 0.4, y: 1.0, w: 9, colW: [5, 4], fontSize: 12, border: { type: "solid", color: "CCCCCC", pt: 0.5 } }
-      )
-      addInsightsSlide("Turnover & Retention", "turnover")
+      const t = bundle.turnover
+      const slide = deck.content("Turnover & Retention", "Attrition this period against last year.")
+      const tileW = (half - 0.3) / 2
+      const rate = num(t.rate)
+      {
+        const body = deck.kpi(slide, { x: M, y: TOP, w: tileW, h: 2.1 }, DECK.palette[4], "Attrition rate", `${rate}%`)
+        const [tone, label] = attritionTone(rate)
+        deck.pill(slide, { x: body.x, y: body.y + body.h - 0.3, w: body.w }, tone, label)
+      }
+      deck.kpi(slide, { x: M + tileW + 0.3, y: TOP, w: tileW, h: 2.1 }, DECK.palette[2], "Retention", `${Math.max(0, Math.round((100 - rate) * 10) / 10)}%`)
+      deck.kpi(slide, { x: M, y: TOP + 2.35, w: tileW, h: 2.1 }, DECK.series.exits, "Exits this period", num(t.exits).toLocaleString("en-GB"))
+      deck.kpi(slide, { x: M + tileW + 0.3, y: TOP + 2.35, w: tileW, h: 2.1 }, DECK.palette[0], "Change vs. last year", `${num(t.changePercent) > 0 ? "+" : ""}${num(t.changePercent)} pts`)
+      const compare = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: PANEL_H }, "Attrition rate — last year vs. this period")
+      deck.columns(slide, compare, [
+        { label: "Last year", value: num(t.previousYearRate) },
+        { label: "This period", value: rate },
+      ], { color: DECK.palette[4], name: "Attrition %", unit: "%" })
+      deck.takeaway(slide, insights.turnover)
     }
 
     if (bundle.learning) {
-      const slide = pptx.addSlide()
-      slide.addText("Learning & Development", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addTable(
-        [
-          tableRow(["Metric", "Value"]),
-          tableRow(["Training Completion Rate", `${bundle.learning.trainingCompletionRate}%`]),
-          tableRow(["AML Compliance", bundle.learning.amlCompletionRate === null ? "Not tracked" : `${bundle.learning.amlCompletionRate}%`]),
-        ],
-        { x: 0.4, y: 1.0, w: 9, colW: [5, 4], fontSize: 12, border: { type: "solid", color: "CCCCCC", pt: 0.5 } }
-      )
-      addInsightsSlide("Learning & Development", "learning")
+      const l = bundle.learning
+      const slide = deck.content("Learning & Development", "Training completion and mandatory AML compliance.")
+      const a = deck.panel(slide, { x: M, y: TOP, w: half, h: PANEL_H }, "Training completion")
+      deck.gauge(slide, a.x + (a.w - 2.4) / 2, a.y + 0.4, 2.4, l.trainingCompletionRate, DECK.palette[2])
+      const b = deck.panel(slide, { x: M + half + 0.3, y: TOP, w: half, h: PANEL_H }, "AML compliance", `Target ${REPORT_TARGETS.amlCompliancePercent}%`)
+      if (l.amlCompletionRate === null) deck.noData(slide, b, "AML training is not tracked yet.")
+      else deck.gauge(slide, b.x + (b.w - 2.4) / 2, b.y + 0.3, 2.4, l.amlCompletionRate, l.amlCompletionRate >= REPORT_TARGETS.amlCompliancePercent ? DECK.status.good : DECK.status.warn)
+      deck.takeaway(slide, insights.learning)
     }
 
     if (recommendations.length > 0) {
-      const slide = pptx.addSlide()
-      slide.addText("Recommendations", { x: 0.4, y: 0.3, fontSize: 22, bold: true, color: "0A2647" })
-      slide.addText("Auto-generated from configurable business-rule thresholds — review before circulating.", {
-        x: 0.4,
-        y: 0.85,
-        w: 9,
-        fontSize: 10,
-        italic: true,
-        color: "888888",
-      })
-      slide.addText(
-        recommendations.map((line) => ({ text: line, options: { bullet: true, breakLine: true } })),
-        { x: 0.5, y: 1.3, w: 9, h: 4.8, fontSize: 14, color: "333333" }
-      )
+      const slide = deck.content("Recommendations", "Generated from business-rule thresholds — review before circulating.")
+      deck.numberedList(slide, { x: M, y: TOP, w: W, h: 5.4 }, recommendations.slice(0, 5), DECK.palette[2])
     }
 
-    const output = await pptx.write({ outputType: "nodebuffer" })
-    return output as Buffer
+    return deck.toBuffer()
   }
 }

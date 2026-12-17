@@ -65,7 +65,10 @@ export function resolveLogoPath(): string | null {
 /** "January 2026" — used for report period labels; Intl's "long" month name
  *  reads better on a cover page than a numeric date. */
 export function formatMonthYear(date: Date): string {
-  return date.toLocaleDateString("en-GB", { month: "long", year: "numeric" })
+  // UTC: period bounds are UTC instants (e.g. 31 Dec 23:59:59.999Z), so a
+  // server east of UTC (Kigali is UTC+2) would otherwise label the end of
+  // December as "January" of the next year.
+  return date.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
 }
 
 /** Turns a resolved {from, to} date range (see resolveDateRange() in
