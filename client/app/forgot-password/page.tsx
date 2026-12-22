@@ -13,6 +13,8 @@ import { requestPasswordReset, type ForgotPasswordState } from "./actions"
 
 const initialState: ForgotPasswordState = {}
 
+const AD_MODE = process.env.NEXT_PUBLIC_AUTH_MODE === "ldap"
+
 export default function ForgotPasswordPage() {
   const [state, formAction, pending] = useActionState(requestPasswordReset, initialState)
 
@@ -31,6 +33,17 @@ export default function ForgotPasswordPage() {
             <CardTitle className="text-xl">Forgot password</CardTitle>
             <CardDescription>Enter your work email and we&apos;ll send you a link to reset your password.</CardDescription>
           </CardHeader>
+
+          {AD_MODE ? (
+            <CardContent className="pt-0">
+              <p className="rounded-md border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">
+                NEXA uses your <strong>Windows (NCBA network) password</strong>. To change it, press Ctrl+Alt+Del on your work
+                computer and choose &ldquo;Change a password&rdquo;. If you&apos;ve forgotten it or your account is locked, contact the
+                IT Service Desk.
+              </p>
+              <p className="mt-3 text-xs text-muted-foreground">Only NEXA-only accounts can reset their password below.</p>
+            </CardContent>
+          ) : null}
 
           {state?.sent ? (
             <CardContent className="flex flex-col gap-4">

@@ -38,6 +38,9 @@ export interface SessionUser {
    *  temporary password. middleware.ts redirects anywhere in /staff or
    *  /admin to /change-password while this is true. */
   mustChangePassword: boolean
+  /** "ldap" when the user signs in with their Windows (Active Directory)
+   *  password — NEXA's own password features don't apply to them. */
+  authSource?: "local" | "ldap"
   /** Director-level (MD) position holder. */
   isDirector?: boolean
   /** Deputy Director (COO). */

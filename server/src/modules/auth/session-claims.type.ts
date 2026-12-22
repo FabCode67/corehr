@@ -16,6 +16,9 @@ export interface SessionClaims {
   branch: string
   employeeId: string
   mustChangePassword: boolean
+  /** "ldap" when the password is the user's Windows (Active Directory)
+   *  password — the client hides NEXA's password features for them. */
+  authSource?: "local" | "ldap"
   /** Director-level (MD) position holder — gets the MD dashboard/approvals. */
   isDirector?: boolean
   /** Deputy Director (COO) — gets the COO dashboard. */

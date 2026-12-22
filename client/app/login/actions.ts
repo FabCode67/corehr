@@ -37,7 +37,9 @@ export async function login(
   const password = String(formData.get("password") ?? "")
 
   if (!email || !password) {
-    return { error: "Email and password are required." }
+    return {
+      error: process.env.NEXT_PUBLIC_AUTH_MODE === "ldap" ? "Username and password are required." : "Email and password are required.",
+    }
   }
 
   let response: Awaited<ReturnType<typeof loginRequest>>
