@@ -21,10 +21,6 @@ import { TwoFactorPanel } from "./two-factor-panel"
 
 const initialState: LoginState = {}
 
-/** Set NEXT_PUBLIC_AUTH_MODE=ldap (same value as the API's AUTH_MODE) to
- *  sign in with Windows / Active Directory credentials. */
-const AD_MODE = process.env.NEXT_PUBLIC_AUTH_MODE === "ldap"
-
 export default function LoginPage() {
   const [state, formAction, pending] = useActionState(login, initialState)
   const [idle, setIdle] = useState(false)
@@ -67,9 +63,7 @@ export default function LoginPage() {
             {twoFactor ? null : (
               <>
                 <CardTitle className="text-xl">Sign in</CardTitle>
-                <CardDescription>
-                  {AD_MODE ? "Use your Windows (NCBA network) username and password." : "Access your Staff or Admin HR portal."}
-                </CardDescription>
+                <CardDescription>Access your Staff or Admin HR portal.</CardDescription>
               </>
             )}
           </CardHeader>
@@ -81,15 +75,13 @@ export default function LoginPage() {
           <form action={formAction} className={twoFactor ? "hidden" : undefined}>
             <CardContent className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="email">{AD_MODE ? "Username or work email" : "Work email"}</Label>
+                <Label htmlFor="email">Work email</Label>
                 <Input
                   id="email"
                   name="email"
-                  type={AD_MODE ? "text" : "email"}
-                  placeholder={AD_MODE ? "jdoe or you@ncbarwanda.com" : "you@ncbarwanda.com"}
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
+                  type="email"
+                  placeholder="you@ncbarwanda.com"
+                  autoComplete="email"
                   required
                 />
               </div>
@@ -105,7 +97,7 @@ export default function LoginPage() {
                   required
                 />
                 <Link href="/forgot-password" className="self-end text-xs text-primary hover:underline">
-                  {AD_MODE ? "Forgot your Windows password?" : "Forgot password?"}
+                  Forgot password?
                 </Link>
               </div>
 

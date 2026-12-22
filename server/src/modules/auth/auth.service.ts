@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from "@nestjs/common"
+import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common"
 import { JwtService } from "@nestjs/jwt"
 import * as bcrypt from "bcryptjs"
 import { createHash, randomBytes } from "crypto"
@@ -10,8 +10,6 @@ import { MailerService } from "../email/mailer.service"
 import { ChangePasswordDto } from "./dto/change-password.dto"
 import { ForgotPasswordDto, ResetPasswordDto } from "./dto/forgot-password.dto"
 import { LoginDto } from "./dto/login.dto"
-import { LdapAuthService } from "./ldap-auth.service"
-import { authMode, loadLdapConfig, usesLocalPassword } from "./ldap.config"
 import type { SessionClaims } from "./session-claims.type"
 import { TwoFactorService, twoFactorEnforced } from "./two-factor.service"
 
@@ -19,9 +17,6 @@ const SALT_ROUNDS = 10
 const RESET_TOKEN_MINUTES = 30
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex")
-
-const AD_PASSWORD_MESSAGE =
-  "Your NEXA password is your Windows (Active Directory) password. To change or reset it, use Ctrl+Alt+Del on your work computer or contact the IT Service Desk."
 
 const LOGIN_INCLUDE = {
   position: { include: { department: true, level: true } },
@@ -39,28 +34,14 @@ const LOGIN_INCLUDE = {
  */
 @Injectable()
 export class AuthService {
-  private readonly logger = new Logger(AuthService.name)
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly mailer: MailerService,
-    private readonly twoFactor: TwoFactorService,
-    private readonly ldap: LdapAuthService
-  ) {
-    // In AD mode, validate the settings at startup rather than on the
-    // first person's login.
-    if (authMode() === "ldap") loadLdapConfig()
-  }
+    private readonly twoFactor: TwoFactorService
+  ) {}
 
   async login(dto: LoginDto) {
-    // AD mode: Windows credentials for everyone except the break-glass
-    // accounts in LDAP_LOCAL_LOGIN_EMAILS, which fall through to the
-    // NEXA-password flow below.
-    if (!usesLocalPassword(dto.email)) {
-      return this.loginWithActiveDirectory(dto)
-    }
-
     const employee = await this.prisma.employee.findUnique({
       where: { email: dto.email.trim().toLowerCase() },
       include: LOGIN_INCLUDE,
@@ -101,46 +82,6 @@ export class AuthService {
     return this.issueSession(employee)
   }
 
-  /**
-   * AD sign-in: AD checks the password, then the AD account is matched to an
-   * active NEXA employee (by email, or by AD employeeID ↔ employee number
-   * when LDAP_MATCH_BY=employeeID). HR stays the source of truth: a valid
-   * Windows account with no active employee record still can't sign in.
-   * Two-factor, roles and the session token work exactly as before.
-   */
-  private async loginWithActiveDirectory(dto: LoginDto) {
-    const invalid = new UnauthorizedException("Invalid username or password.")
-    const adUser = await this.ldap.authenticate(dto.email, dto.password)
-    if (!adUser) throw invalid
-
-    const config = loadLdapConfig()
-    const where =
-      config.matchBy === "employeeID"
-        ? adUser.employeeID
-          ? { employeeNumber: adUser.employeeID }
-          : null
-        : adUser.mail || adUser.userPrincipalName
-          ? { email: (adUser.mail ?? adUser.userPrincipalName)! }
-          : null
-    const employee = where ? await this.prisma.employee.findUnique({ where, include: LOGIN_INCLUDE }) : null
-
-    if (!employee || !employee.isActive) {
-      // Correct Windows password but no (active) employee: log for HR/IT,
-      // tell the user nothing more than for a wrong password.
-      this.logger.warn(
-        `AD account ${adUser.sAMAccountName ?? adUser.dn} authenticated but matches no active employee (${config.matchBy}=${
-          config.matchBy === "employeeID" ? adUser.employeeID ?? "missing" : adUser.mail ?? adUser.userPrincipalName ?? "missing"
-        }).`
-      )
-      throw invalid
-    }
-
-    if (twoFactorEnforced()) {
-      return this.twoFactor.beginForEmployee(employee)
-    }
-    return this.issueSession(employee)
-  }
-
   /** Final step of every successful sign-in (password only, or password + second factor). */
   async issueSession(employee: {
     employeeNumber: string
@@ -155,10 +96,6 @@ export class AuthService {
   }) {
     const portalRoles = await this.prisma.employeeRole.findMany({ where: { employeeNumber: employee.employeeNumber }, select: { role: true } })
 
-    // AD users never see NEXA's temporary-password / change-password step:
-    // their password belongs to AD.
-    const adManaged = !usesLocalPassword(employee.email)
-
     const claims: SessionClaims = {
       id: employee.employeeNumber,
       employeeId: employee.employeeNumber,
@@ -168,8 +105,7 @@ export class AuthService {
       jobTitle: employee.position?.title ?? "Not yet assigned",
       department: employee.position?.department.name ?? "Not yet assigned",
       branch: employee.branch?.name ?? "Not assigned",
-      mustChangePassword: adManaged ? false : employee.mustChangePassword,
-      authSource: adManaged ? "ldap" : "local",
+      mustChangePassword: employee.mustChangePassword,
       isDirector: employee.position?.level?.code === "E1",
       isDeputyDirector: employee.position?.level?.name?.trim().toLowerCase() === "deputy director",
       roles: portalRoles.map((r) => r.role),
@@ -202,9 +138,6 @@ export class AuthService {
     if (!employee) {
       throw new NotFoundException(`Employee ${dto.employeeId} not found`)
     }
-    if (!usesLocalPassword(employee.email)) {
-      throw new BadRequestException(AD_PASSWORD_MESSAGE)
-    }
     if (!employee.passwordHash) {
       throw new BadRequestException("This account has no password set yet. Contact HR.")
     }
@@ -236,9 +169,6 @@ export class AuthService {
     const generic = { success: true }
     const employee = await this.prisma.employee.findUnique({ where: { email: dto.email.trim().toLowerCase() } })
     if (!employee || !employee.isActive) return generic
-    // AD-managed accounts have no NEXA password to reset (the page tells
-    // them to use Windows / IT); same generic answer either way.
-    if (!usesLocalPassword(employee.email)) return generic
 
     const token = randomBytes(32).toString("hex")
     await this.prisma.$transaction([
@@ -276,11 +206,6 @@ export class AuthService {
     const record = await this.prisma.passwordResetToken.findUnique({ where: { tokenHash: hashToken(dto.token) } })
     if (!record || record.usedAt || record.expiresAt < new Date()) {
       throw new BadRequestException("This reset link is invalid or has expired. Please request a new one.")
-    }
-
-    if (authMode() === "ldap") {
-      const owner = await this.prisma.employee.findUnique({ where: { employeeNumber: record.employeeNumber }, select: { email: true } })
-      if (!usesLocalPassword(owner?.email)) throw new BadRequestException(AD_PASSWORD_MESSAGE)
     }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, SALT_ROUNDS)
