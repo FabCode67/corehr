@@ -49,7 +49,8 @@ export class EmployeesController {
     @Query("includeInactive") includeInactive?: string,
     @Query("search") search?: string,
     @Query("page") page?: string,
-    @Query("pageSize") pageSize?: string
+    @Query("pageSize") pageSize?: string,
+    @Query("view") view?: string
   ) {
     const filters = {
       departmentId,
@@ -60,6 +61,10 @@ export class EmployeesController {
       levelId,
       includeInactive: includeInactive === "true",
       search,
+    }
+    // view=summary: just id/name/position/active, for pickers and previews.
+    if (view === "summary") {
+      return this.employeesService.findAllSummary(filters)
     }
     // `page` is opt-in: omit it and you get the full array exactly as
     // before (dropdowns/cascading selects rely on this); pass it and you

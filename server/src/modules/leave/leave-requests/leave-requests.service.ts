@@ -414,11 +414,28 @@ export class LeaveRequestsService {
       throw new BadRequestException("This request has no matching approval step on record.")
     }
 
-    await this.assertCanDecideStep(currentApproval.role, request.employeeId, dto.actingEmployeeId)
+    // Permission check, the approver's name (for the email) and the
+    // approval chain are independent reads — run them together, before the
+    // transaction, so the transaction only holds the writes.
+    const [, approver, steps] = await Promise.all([
+      this.assertCanDecideStep(currentApproval.role, request.employeeId, dto.actingEmployeeId),
+      dto.actingEmployeeId
+        ? this.prisma.employee.findUnique({
+            where: { employeeNumber: dto.actingEmployeeId },
+            select: { firstName: true, lastName: true },
+          })
+        : Promise.resolve(null),
+      this.prisma.leaveApprovalStep.findMany({
+        where: { leaveTypeId: request.leaveTypeId },
+        orderBy: { order: "asc" },
+      }),
+    ])
 
     const year = request.startDate.getUTCFullYear()
+    const nextStep =
+      dto.decision === "REJECTED" ? undefined : steps.find((step) => step.order > request.currentStepOrder!)
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       await tx.leaveApproval.update({
         where: { id: currentApproval.id },
         data: {
@@ -430,111 +447,84 @@ export class LeaveRequestsService {
       })
 
       if (dto.decision === "REJECTED") {
-        await this.leaveBalancesService.release(
-          request.employeeId,
-          request.leaveTypeId,
-          year,
-          request.numberOfDays,
-          tx
-        )
-        const updated = await tx.leaveRequest.update({
+        await this.leaveBalancesService.release(request.employeeId, request.leaveTypeId, year, request.numberOfDays, tx)
+        return tx.leaveRequest.update({
           where: { id },
           data: { status: LeaveRequestStatus.REJECTED, currentStepOrder: null },
           include: REQUEST_INCLUDE,
         })
-        await this.notificationsService.create(
-          {
-            recipientEmployeeId: request.employeeId,
-            type: NotificationType.LEAVE_REJECTED,
-            title: "Leave request rejected",
-            message: `Your ${request.leaveType.name} request was rejected.${dto.comment ? ` Reason: ${dto.comment}` : ""}`,
-            relatedLeaveRequestId: id,
-            actionUrl: "/staff/leave",
-          },
-          tx
-        )
-        const rejectingApprover = await tx.employee.findUnique({ where: { employeeNumber: dto.actingEmployeeId }, select: { firstName: true, lastName: true } })
-        await this.emailService.enqueue(
-          {
-            templateKey: "leave_rejected",
-            recipientEmail: request.employee.email,
-            recipientEmployeeId: request.employeeId,
-            relatedModule: "leave",
-            relatedEntityId: id,
-            variables: {
-              employee_name: `${request.employee.firstName} ${request.employee.lastName}`,
-              leave_type: request.leaveType.name,
-              start_date: request.startDate.toISOString().slice(0, 10),
-              end_date: request.endDate.toISOString().slice(0, 10),
-              approver_name: rejectingApprover ? `${rejectingApprover.firstName} ${rejectingApprover.lastName}` : "HR",
-              decision_comment: dto.comment ?? "No reason provided.",
-              leave_url: buildClientUrl("/staff/leave"),
-            },
-          },
-          tx
-        )
-        return updated
       }
 
-      const steps = await tx.leaveApprovalStep.findMany({
-        where: { leaveTypeId: request.leaveTypeId },
-        orderBy: { order: "asc" },
-      })
-      const nextStep = steps.find((step) => step.order > request.currentStepOrder!)
-
       if (nextStep) {
-        const updated = await tx.leaveRequest.update({
+        return tx.leaveRequest.update({
           where: { id },
           data: { currentStepOrder: nextStep.order },
           include: REQUEST_INCLUDE,
         })
-        return updated
       }
 
-      await this.leaveBalancesService.commit(
-        request.employeeId,
-        request.leaveTypeId,
-        year,
-        request.numberOfDays,
-        tx
-      )
-      const updated = await tx.leaveRequest.update({
+      await this.leaveBalancesService.commit(request.employeeId, request.leaveTypeId, year, request.numberOfDays, tx)
+      return tx.leaveRequest.update({
         where: { id },
         data: { status: LeaveRequestStatus.APPROVED, currentStepOrder: null },
         include: REQUEST_INCLUDE,
       })
-      await this.notificationsService.create(
-        {
-          recipientEmployeeId: request.employeeId,
-          type: NotificationType.LEAVE_APPROVED,
-          title: "Leave request approved",
-          message: `Your ${request.leaveType.name} request for ${request.numberOfDays} day(s) has been approved.`,
-          relatedLeaveRequestId: id,
-          actionUrl: "/staff/leave",
-        },
-        tx
-      )
-      const approvingApprover = await tx.employee.findUnique({ where: { employeeNumber: dto.actingEmployeeId }, select: { firstName: true, lastName: true } })
-      await this.emailService.enqueue(
-        {
-          templateKey: "leave_approved",
-          recipientEmail: request.employee.email,
-          recipientEmployeeId: request.employeeId,
-          relatedModule: "leave",
-          relatedEntityId: id,
-          variables: {
-            employee_name: `${request.employee.firstName} ${request.employee.lastName}`,
-            leave_type: request.leaveType.name,
-            start_date: request.startDate.toISOString().slice(0, 10),
-            end_date: request.endDate.toISOString().slice(0, 10),
-            approver_name: approvingApprover ? `${approvingApprover.firstName} ${approvingApprover.lastName}` : "HR",
-            leave_url: buildClientUrl("/staff/leave"),
-          },
-        },
-        tx
-      )
-      return updated
     }, TRANSACTION_OPTIONS)
+
+    // The decision is saved. Tell the employee afterwards, outside the
+    // transaction: the in-app notification is written straight away and
+    // the email is queued in the background, so neither holds up the
+    // approver. Previously both ran inside the transaction, and the email
+    // step's template/admin lookups had to wait for a second database
+    // connection while the transaction held the first — that wait was
+    // most of the delay on Approve/Reject.
+    if (dto.decision === "REJECTED" || !nextStep) {
+      const approved = dto.decision !== "REJECTED"
+      await this.notifyDecision(request, approved, approver, dto.comment)
+    }
+
+    return updated
+  }
+
+  /** Best-effort: a failed notification never undoes a saved decision. */
+  private async notifyDecision(
+    request: Awaited<ReturnType<LeaveRequestsService["findOne"]>>,
+    approved: boolean,
+    approver: { firstName: string; lastName: string } | null,
+    comment: string | undefined
+  ) {
+    const approverName = approver ? `${approver.firstName} ${approver.lastName}` : "HR"
+    try {
+      await this.notificationsService.create({
+        recipientEmployeeId: request.employeeId,
+        type: approved ? NotificationType.LEAVE_APPROVED : NotificationType.LEAVE_REJECTED,
+        title: approved ? "Leave request approved" : "Leave request rejected",
+        message: approved
+          ? `Your ${request.leaveType.name} request for ${request.numberOfDays} day(s) has been approved.`
+          : `Your ${request.leaveType.name} request was rejected.${comment ? ` Reason: ${comment}` : ""}`,
+        relatedLeaveRequestId: request.id,
+        actionUrl: "/staff/leave",
+      })
+    } catch {
+      // Logged by Prisma; the decision itself is already saved.
+    }
+
+    await this.safeSendEmail({
+      templateKey: approved ? "leave_approved" : "leave_rejected",
+      recipientEmail: request.employee.email,
+      recipientEmployeeId: request.employeeId,
+      relatedModule: "leave",
+      relatedEntityId: request.id,
+      variables: {
+        employee_name: `${request.employee.firstName} ${request.employee.lastName}`,
+        leave_type: request.leaveType.name,
+        start_date: request.startDate.toISOString().slice(0, 10),
+        end_date: request.endDate.toISOString().slice(0, 10),
+        approver_name: approverName,
+        ...(approved ? {} : { decision_comment: comment ?? "No reason provided." }),
+        leave_url: buildClientUrl("/staff/leave"),
+      },
+    })
   }
 
   /** The employee may cancel before it begins; per spec this is "subject to
@@ -597,6 +587,12 @@ export class LeaveRequestsService {
         })
       }
 
+      return result
+    }, TRANSACTION_OPTIONS)
+
+    // Notify after the cancellation is saved, outside the transaction (see
+    // decide() for why).
+    try {
       await this.notificationsService.create(
         {
           recipientEmployeeId: request.employeeId,
@@ -605,10 +601,9 @@ export class LeaveRequestsService {
           message: `Your ${request.leaveType.name} request has been cancelled.`,
           relatedLeaveRequestId: id,
           actionUrl: "/staff/leave",
-        },
-        tx
+        }
       )
-      await this.emailService.enqueue(
+      await this.safeSendEmail(
         {
           templateKey: "leave_cancelled",
           recipientEmail: request.employee.email,
@@ -622,8 +617,7 @@ export class LeaveRequestsService {
             end_date: request.endDate.toISOString().slice(0, 10),
             leave_url: buildClientUrl("/staff/leave"),
           },
-        },
-        tx
+        }
       )
 
       await this.notificationsService.createForAllAdmins(
@@ -633,12 +627,11 @@ export class LeaveRequestsService {
           message: `${request.employee.firstName} ${request.employee.lastName} cancelled their ${request.leaveType.name} request. Reason: ${dto.cancellationReason}`,
           relatedLeaveRequestId: id,
           actionUrl: "/admin/leave",
-        },
-        tx
+        }
       )
-
-      return result
-    }, TRANSACTION_OPTIONS)
+    } catch {
+      // Best-effort; the cancellation itself is already saved.
+    }
 
     const managerId = await this.resolveLineManagerId(request.employeeId)
     if (managerId) {

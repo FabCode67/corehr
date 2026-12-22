@@ -15,7 +15,7 @@ import {
   fetchEmployee,
   fetchEmployeeFamilyTree,
   fetchEmployeeHistory,
-  fetchEmployees,
+  fetchEmployeeSummaries,
   fetchReportingManager,
 } from "@/lib/api/employees"
 import { computeStaffStatus, computeTenure, computeTotalBankingExperienceYears, formatEnumLabel, formatTenure } from "@/lib/api/employee-utils"
@@ -80,7 +80,7 @@ export default async function EmployeeDetailPage({
     fetchPositions(),
     fetchBands(),
     fetchBranches(),
-    fetchEmployees(true),
+    fetchEmployeeSummaries(true),
     fetchEmployeeHistory(id),
     fetchReportingManager(id),
     fetchEmployeeFamilyTree(id),

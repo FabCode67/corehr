@@ -163,6 +163,16 @@ export class EmployeesService {
     })
   }
 
+  /** Lightweight list (id, name, position, active) for pickers and
+   *  previews that don't need full records — GET /employees?view=summary. */
+  async findAllSummary(params: Parameters<EmployeesService["findAll"]>[0] = {}) {
+    return this.prisma.employee.findMany({
+      where: await this.buildFindAllWhere(params),
+      select: { employeeNumber: true, firstName: true, middleName: true, lastName: true, positionId: true, isActive: true },
+      orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    })
+  }
+
   /** Paginated version for the Employees admin table (20 rows/page by
    *  default) — see server/src/common/pagination.ts. */
   async findAllPaginated(
@@ -339,7 +349,16 @@ export class EmployeesService {
    * logic will then respect (it only fills gaps, never overwrites).
    */
   async updateEmploymentDetails(id: string, dto: UpdateEmploymentDetailsDto) {
-    const employee = await this.findOne(id)
+    // Only the fields the defaulting rules below need — the full record
+    // (with position/band/branch/children/education) is loaded once, by the
+    // update itself.
+    const employee = await this.prisma.employee.findUnique({
+      where: { employeeNumber: id },
+      select: { contractType: true, employmentStartDate: true, probationEndDate: true, contractEndDate: true },
+    })
+    if (!employee) {
+      throw new NotFoundException(`Employee ${id} not found`)
+    }
 
     const effectiveContractType = dto.contractType ?? employee.contractType
     const effectiveStartDate = dto.employmentStartDate ?? employee.employmentStartDate ?? null
@@ -385,13 +404,19 @@ export class EmployeesService {
       include: EMPLOYEE_DETAIL_INCLUDE,
     })
 
-    if (dto.contractType) {
+    // The form re-sends every field on each save, so only do the follow-up
+    // work when the value actually changed — otherwise every save paid for
+    // a full leave-balance recalculation and an onboarding-course check.
+    if (dto.contractType && dto.contractType !== employee.contractType) {
       // Contract type just became known (or changed) — (re)allocate Annual
       // Leave entitlement for it.
       await this.leaveBalancesService.ensureBalancesForEmployee(id)
     }
 
-    if (dto.employmentStartDate && updated.employmentStartDate) {
+    const startDateChanged =
+      dto.employmentStartDate !== undefined &&
+      (!employee.employmentStartDate || new Date(dto.employmentStartDate).getTime() !== new Date(employee.employmentStartDate).getTime())
+    if (startDateChanged && updated.employmentStartDate) {
       // Employment start date just became known (or changed) — auto-assign
       // any mandatory onboarding training (e.g. AML) due within N months of
       // it. Idempotent, so safe even if this fires again on a later edit.

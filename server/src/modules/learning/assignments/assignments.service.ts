@@ -210,13 +210,20 @@ export class AssignmentsService {
     })
     if (!employee || !employee.isActive) return
 
+    // One query for every course this employee already has, instead of one
+    // lookup per course.
+    const alreadyAssigned = new Set(
+      (
+        await this.prisma.courseAssignment.findMany({
+          where: { employeeId, courseId: { in: courses.map((c) => c.id) } },
+          select: { courseId: true },
+        })
+      ).map((a) => a.courseId)
+    )
+
     for (const course of courses) {
       if (!this.coursesService.isEligible(employee, course)) continue
-
-      const existing = await this.prisma.courseAssignment.findUnique({
-        where: { courseId_employeeId: { courseId: course.id, employeeId } },
-      })
-      if (existing) continue
+      if (alreadyAssigned.has(course.id)) continue
 
       const dueDate = new Date(employmentStartDate)
       dueDate.setMonth(dueDate.getMonth() + (course.autoAssignDueMonths ?? 12))

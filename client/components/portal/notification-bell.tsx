@@ -52,11 +52,18 @@ export function NotificationBell({ employeeId, role }: { employeeId: string; rol
   const [loading, setLoading] = useState(true)
   const [isPending, startTransition] = useTransition()
 
-  async function refresh() {
-    const [n, t] = await Promise.all([getMyNotifications(employeeId), getOverdueTrainingAlerts(employeeId)])
-    setNotifications(n)
-    setTraining(t)
-    setLoading(false)
+  function refresh() {
+    // Runs in the background (on load, every 3 minutes, on tab focus). A
+    // failed call — API restarting, network blip, or a server action that
+    // no longer exists after a new deployment — must never break the page:
+    // keep showing the last results and try again on the next poll.
+    return Promise.all([getMyNotifications(employeeId), getOverdueTrainingAlerts(employeeId)])
+      .then(([n, t]) => {
+        setNotifications(n)
+        setTraining(t)
+      })
+      .catch((error: unknown) => console.warn("Notifications could not be refreshed", error))
+      .finally(() => setLoading(false))
   }
 
   useEffect(() => {
@@ -88,14 +95,16 @@ export function NotificationBell({ employeeId, role }: { employeeId: string; rol
   function handleMarkRead(id: string) {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)))
     startTransition(async () => {
-      await markNotificationRead(id)
+      // Errors thrown inside a transition go to the page's error screen, so
+      // swallow them here — worst case it shows unread again on the next poll.
+      await markNotificationRead(id).catch(() => undefined)
     })
   }
 
   function handleMarkAllRead() {
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })))
     startTransition(async () => {
-      await markAllNotificationsRead(employeeId)
+      await markAllNotificationsRead(employeeId).catch(() => undefined)
     })
   }
 

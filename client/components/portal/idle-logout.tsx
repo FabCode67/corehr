@@ -66,7 +66,11 @@ export function IdleLogout() {
       const idle = Date.now() - readLast()
       if (idle >= IDLE_LIMIT_MS) {
         signingOut.current = true
-        void idleLogout()
+        // If the server call fails (e.g. the app was redeployed meanwhile),
+        // still end up on the sign-in page instead of an error screen.
+        idleLogout().catch(() => {
+          window.location.href = "/login?reason=idle"
+        })
         return
       }
       const left = IDLE_LIMIT_MS - idle

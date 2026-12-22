@@ -16,6 +16,7 @@ export function DecideRequestForm({
   const [comment, setComment] = useState("")
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const [deciding, setDeciding] = useState<"APPROVED" | "REJECTED" | null>(null)
 
   function handleDecide(decision: "APPROVED" | "REJECTED") {
     if (decision === "REJECTED" && !comment.trim()) {
@@ -23,9 +24,11 @@ export function DecideRequestForm({
       return
     }
     setError(null)
+    setDeciding(decision)
     startTransition(async () => {
       const result = await decideApproval(requestId, decision, actingEmployeeId ?? undefined, comment || undefined)
       if (result?.error) setError(result.error)
+      setDeciding(null)
     })
   }
 
@@ -45,7 +48,7 @@ export function DecideRequestForm({
           onClick={() => handleDecide("APPROVED")}
           disabled={pending}
         >
-          Approve
+          {pending && deciding === "APPROVED" ? "Approving…" : "Approve"}
         </Button>
         <Button
           type="button"
@@ -54,7 +57,7 @@ export function DecideRequestForm({
           onClick={() => handleDecide("REJECTED")}
           disabled={pending}
         >
-          Reject
+          {pending && deciding === "REJECTED" ? "Rejecting…" : "Reject"}
         </Button>
       </div>
       {error ? <p className="text-xs text-destructive">{error}</p> : null}

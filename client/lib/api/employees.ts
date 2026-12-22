@@ -202,6 +202,14 @@ export function fetchEmployees(includeInactive = false) {
   return apiFetchSafe<Employee[]>(`/employees${includeInactive ? "?includeInactive=true" : ""}`)
 }
 
+/** Just what pickers and previews need (id, name, position, active) — far
+ *  lighter than fetchEmployees(), which returns full records. */
+export type EmployeeSummary = Pick<Employee, "employeeNumber" | "firstName" | "middleName" | "lastName" | "positionId" | "isActive">
+
+export function fetchEmployeeSummaries(includeInactive = false) {
+  return apiFetchSafe<EmployeeSummary[]>(`/employees?view=summary${includeInactive ? "&includeInactive=true" : ""}`)
+}
+
 /** Paginated version for the Employees admin table — see lib/api/pagination.ts. */
 export function fetchEmployeesPaginated(params: {
   includeInactive?: boolean
