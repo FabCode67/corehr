@@ -61,7 +61,8 @@ export async function commitImport(jobId: string, actingEmployeeId: string): Pro
  *  commitImport() used to do unconditionally on every call. */
 export async function checkImportJobAction(jobId: string): Promise<ImportActionState> {
   try {
-    const result = await apiFetch<ImportJobDetail>(`/imports/jobs/${jobId}`)
+    // summary: status and counts only — see ImportsService.getJob().
+    const result = await apiFetch<ImportJobDetail>(`/imports/jobs/${jobId}?summary=true`)
     if (result.status !== "IMPORTING") revalidateImportPaths()
     return { result }
   } catch (error) {

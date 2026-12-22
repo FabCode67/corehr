@@ -215,11 +215,24 @@ export default async function AdminLeaveApprovalsPage({
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant="outline">
-                          {currentApproval ? formatEnumLabel(currentApproval.role) : "—"}
+                          {currentApproval?.role === "LINE_MANAGER"
+                            ? "Line manager"
+                            : currentApproval?.role === "HR"
+                              ? "HR"
+                              : currentApproval
+                                ? formatEnumLabel(currentApproval.role)
+                                : "—"}
                         </Badge>
                       </td>
                       <td className="px-4 py-3">
-                        <DecideRequestForm requestId={request.id} actingEmployeeId={session?.employeeId ?? null} />
+                        {currentApproval?.role === "LINE_MANAGER" ? (
+                          // HR decides only after the line manager has approved.
+                          <p className="max-w-48 text-xs text-muted-foreground">
+                            Waiting for the line manager. It comes to HR once they approve.
+                          </p>
+                        ) : (
+                          <DecideRequestForm requestId={request.id} actingEmployeeId={session?.employeeId ?? null} />
+                        )}
                       </td>
                     </tr>
                   )

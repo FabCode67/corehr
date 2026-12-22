@@ -38,16 +38,6 @@ export default async function AdminBranchesPage({
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Map</CardTitle>
-          <CardDescription>Locations with a latitude/longitude set — edit a location to add coordinates.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <LocationsMapLoader branches={allBranchesResult.ok ? allBranchesResult.data : []} />
-        </CardContent>
-      </Card>
-
-      <Card>
         <CardContent className="py-4">
           <form method="get" className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-1.5">
@@ -161,6 +151,16 @@ export default async function AdminBranchesPage({
           />
         </Card>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Map</CardTitle>
+          <CardDescription>Locations with a latitude/longitude set — edit a location to add coordinates.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LocationsMapLoader branches={allBranchesResult.ok ? allBranchesResult.data : []} />
+        </CardContent>
+      </Card>
     </div>
   )
 }

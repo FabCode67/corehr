@@ -10,7 +10,6 @@ import { Select } from "@/components/ui/select"
 import {
   deactivateLeaveType,
   removeAttachmentRequirement,
-  replaceApprovalSteps,
   updateLeaveType,
   upsertAttachmentRequirement,
   upsertCarryForwardRule,
@@ -195,7 +194,7 @@ export function LeaveTypeCard({ leaveType }: { leaveType: LeaveType }) {
         <EntitlementRulesEditor leaveType={leaveType} />
       ) : null}
 
-      <ApprovalStepsEditor leaveType={leaveType} />
+      <ApprovalStepsEditor />
       <CarryForwardEditor leaveType={leaveType} />
       <AttachmentRequirementsEditor leaveType={leaveType} />
     </div>
@@ -266,59 +265,19 @@ function EntitlementRuleInput({
   )
 }
 
-function ApprovalStepsEditor({ leaveType }: { leaveType: LeaveType }) {
-  const hasLineManager = leaveType.approvalSteps.some((step) => step.role === "LINE_MANAGER")
-  const hasHr = leaveType.approvalSteps.some((step) => step.role === "HR")
-  const [lineManager, setLineManager] = useState(hasLineManager)
-  const [hr, setHr] = useState(hasHr)
-  const [pending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
-
-  function save() {
-    const steps: Array<{ order: number; role: "LINE_MANAGER" | "HR" }> = []
-    if (lineManager) steps.push({ order: steps.length + 1, role: "LINE_MANAGER" })
-    if (hr) steps.push({ order: steps.length + 1, role: "HR" })
-
-    startTransition(async () => {
-      const result = await replaceApprovalSteps(leaveType.id, steps)
-      setError(result?.error ?? null)
-    })
-  }
-
+/** Every leave type uses the same approval chain (enforced by
+ *  LeaveRequestsService.create): the employee's line manager from the
+ *  organisational chart, then HR. Shown here for reference only. */
+function ApprovalStepsEditor() {
   return (
     <div className="rounded-md border border-dashed border-border p-3">
-      <p className="mb-2 text-xs font-medium text-muted-foreground uppercase">
-        Approval workflow (in order)
+      <p className="mb-2 text-xs font-medium text-muted-foreground uppercase">Approval workflow (in order)</p>
+      <p className="text-sm text-foreground">1. Line manager → 2. HR (admin)</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        The line manager is taken from the organisational chart (the person in the position this employee reports to,
+        or the next filled position above it). Employees with no manager above them go straight to HR. Applies to every
+        leave type.
       </p>
-      <div className="flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2 text-sm text-foreground">
-          <input
-            type="checkbox"
-            checked={lineManager}
-            onChange={(event) => setLineManager(event.target.checked)}
-            className="size-4 rounded border-input"
-          />
-          Line Manager
-        </label>
-        <label className="flex items-center gap-2 text-sm text-foreground">
-          <input
-            type="checkbox"
-            checked={hr}
-            onChange={(event) => setHr(event.target.checked)}
-            className="size-4 rounded border-input"
-          />
-          HR
-        </label>
-        <Button type="button" size="xs" variant="outline" onClick={save} disabled={pending}>
-          {pending ? "Saving…" : "Save workflow"}
-        </Button>
-      </div>
-      {!lineManager && !hr ? (
-        <p className="mt-1 text-xs text-muted-foreground">
-          No steps configured — requests of this type are auto-approved on submission.
-        </p>
-      ) : null}
-      {error ? <p className="mt-1 text-xs text-destructive">{error}</p> : null}
     </div>
   )
 }

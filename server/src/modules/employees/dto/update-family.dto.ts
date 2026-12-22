@@ -30,9 +30,12 @@ export class CreateChildDto {
   @IsString()
   fullName!: string
 
+  /** No longer asked for in Step 4; still accepted if a caller sends it. */
+  @ApiPropertyOptional()
   @Type(() => Date)
   @IsDate()
-  dateOfBirth!: Date
+  @IsOptional()
+  dateOfBirth?: Date
 
   @IsEnum(Gender)
   gender!: Gender

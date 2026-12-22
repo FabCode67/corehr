@@ -794,7 +794,9 @@ model EmployeeChild {
   id          String   @id @default(uuid()) @db.Uuid
   employeeId  String
   fullName    String
-  dateOfBirth DateTime
+  /// No longer collected (Step 4 records name and gender only); kept
+  /// nullable so dates already on record aren't lost.
+  dateOfBirth DateTime?
   gender      Gender
 
   employee Employee @relation(fields: [employeeId], references: [employeeNumber], onDelete: Cascade)

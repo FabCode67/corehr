@@ -22,7 +22,7 @@ export function PartnerForm({ employee, action }: PartnerFormProps) {
 
   return (
     <form action={formAction} className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="partnerName">Partner name</Label>
           <Input id="partnerName" name="partnerName" defaultValue={employee.partnerName ?? ""} />
@@ -30,15 +30,6 @@ export function PartnerForm({ employee, action }: PartnerFormProps) {
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="partnerPhone">Phone (optional)</Label>
           <Input id="partnerPhone" name="partnerPhone" defaultValue={employee.partnerPhone ?? ""} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="partnerDateOfBirth">Date of birth (optional)</Label>
-          <Input
-            id="partnerDateOfBirth"
-            name="partnerDateOfBirth"
-            type="date"
-            defaultValue={employee.partnerDateOfBirth?.slice(0, 10) ?? ""}
-          />
         </div>
       </div>
 

@@ -12,6 +12,9 @@ import { importErrorReportUrl, importSuccessReportUrl, importTemplateUrl } from 
 import { checkImportJobAction, commitImport, previewImport } from "@/lib/api/imports-actions"
 import type { ImportJobDetail, ImportPreviewResult, ImportRowStatus } from "@/lib/api/imports"
 
+/** Keep in line with the server's IMPORT_MAX_FILE_MB (default 50). */
+const MAX_IMPORT_FILE_MB = 50
+
 const STATUS_LABELS: Record<ImportRowStatus, string> = {
   new: "New",
   updated: "Updated",
@@ -74,6 +77,13 @@ export function ImportManager({ moduleKey, moduleLabel, actingEmployeeId }: { mo
   async function handleFile(file: File | undefined) {
     if (!file) return
     setError(null)
+    // Checked here too so a too-large file gets a clear message straight
+    // away instead of after a long upload.
+    if (file.size > MAX_IMPORT_FILE_MB * 1024 * 1024) {
+      setError(`This file is ${(file.size / (1024 * 1024)).toFixed(1)} MB. The maximum is ${MAX_IMPORT_FILE_MB} MB — split it into smaller files.`)
+      if (fileInputRef.current) fileInputRef.current.value = ""
+      return
+    }
     setPhase("previewing")
     const state = await previewImport(moduleKey, actingEmployeeId, file)
     if (state.error || !state.preview) {
@@ -127,6 +137,9 @@ export function ImportManager({ moduleKey, moduleLabel, actingEmployeeId }: { mo
 
   const importableCount = preview ? preview.counts.new + preview.counts.updated : 0
   const visibleRows = preview ? (activeTab === "all" ? preview.rows : preview.rows.filter((row) => row.status === activeTab)).slice(0, 200) : []
+  // The preview only carries a sample of rows (see ImportsService), so the
+  // "not shown" count comes from the totals, not from preview.rows.
+  const rowsInTab = preview ? (activeTab === "all" ? preview.totalRows : preview.counts[activeTab]) : 0
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +175,7 @@ export function ImportManager({ moduleKey, moduleLabel, actingEmployeeId }: { mo
                 <UploadCloud className="size-8 text-muted-foreground" />
                 <div>
                   <p className="text-sm font-medium text-foreground">Drag and drop a .csv or .xlsx file here</p>
-                  <p className="text-xs text-muted-foreground">or</p>
+                  <p className="text-xs text-muted-foreground">Up to {MAX_IMPORT_FILE_MB} MB · or</p>
                 </div>
                 <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
                   Choose File
@@ -232,8 +245,10 @@ export function ImportManager({ moduleKey, moduleLabel, actingEmployeeId }: { mo
                       ))}
                     </tbody>
                   </table>
-                  {preview.rows.length > visibleRows.length ? (
-                    <p className="px-3 py-2 text-xs text-muted-foreground">+{preview.rows.length - visibleRows.length} more rows not shown.</p>
+                  {rowsInTab > visibleRows.length ? (
+                    <p className="px-3 py-2 text-xs text-muted-foreground">
+                      +{(rowsInTab - visibleRows.length).toLocaleString()} more rows not shown. All rows are imported.
+                    </p>
                   ) : null}
                 </div>
 

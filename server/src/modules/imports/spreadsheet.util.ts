@@ -2,7 +2,27 @@ import * as XLSX from "xlsx"
 
 import type { ImportTemplateColumn } from "./registry/types"
 
-export const MAX_IMPORT_FILE_SIZE_BYTES = 10 * 1024 * 1024 // 10MB
+/** Largest import file accepted, in MB. 50 MB by default (roughly
+ *  200,000+ CSV rows); set IMPORT_MAX_FILE_MB on the server to change it.
+ *  Keep the client's MAX_IMPORT_FILE_MB (import-manager.tsx), Next's body
+ *  limits (next.config.ts) and nginx's client_max_body_size above it. */
+const configuredImportMb = Number(process.env.IMPORT_MAX_FILE_MB)
+export const MAX_IMPORT_FILE_MB = Number.isFinite(configuredImportMb) && configuredImportMb > 0 ? configuredImportMb : 50
+export const MAX_IMPORT_FILE_SIZE_BYTES = MAX_IMPORT_FILE_MB * 1024 * 1024
+
+/** Decodes CSV bytes: UTF-8 when valid (with any Excel "CSV UTF-8" byte-order
+ *  mark removed — otherwise it sticks to the first header and that column
+ *  is reported missing), else Windows-1252, which is what Excel's plain
+ *  "CSV (Comma delimited)" saves, so names with accents aren't garbled. */
+function decodeCsv(buffer: Buffer): string {
+  let text: string
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer)
+  } catch {
+    text = new TextDecoder("windows-1252").decode(buffer)
+  }
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
 
 export const ALLOWED_IMPORT_MIME_TYPES = new Set([
   "text/csv",
@@ -25,7 +45,7 @@ export function parseSpreadsheet(buffer: Buffer, fileName: string): { headers: s
   const isCsv = fileName.toLowerCase().endsWith(".csv")
 
   const workbook = isCsv
-    ? XLSX.read(buffer.toString("utf-8"), { type: "string", raw: false, cellDates: true })
+    ? XLSX.read(decodeCsv(buffer), { type: "string", raw: false, cellDates: true })
     : XLSX.read(buffer, { type: "buffer", raw: false, cellDates: true })
 
   const sheetName = workbook.SheetNames[0]

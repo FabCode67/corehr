@@ -43,7 +43,9 @@ export interface ImportPreviewResult {
   label: string
   totalRows: number
   counts: ImportPreviewCounts
+  /** A sample: up to 200 rows of each status. counts covers every row. */
   rows: ImportRowResult[]
+  rowsTruncated?: boolean
 }
 
 export interface ImportRowOutcome {
@@ -73,8 +75,9 @@ export interface ImportJobDetail extends ImportJobSummary {
   label: string
   referenceKeyLabel: string
   startedAt: string | null
-  parsedRows: ImportRowResult[]
-  rowResults: ImportRowOutcome[] | null
+  /** Left out by the progress poll (?summary=true). */
+  parsedRows?: ImportRowResult[]
+  rowResults?: ImportRowOutcome[] | null
 }
 
 export interface ImportHistoryPage {

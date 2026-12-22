@@ -11,7 +11,6 @@ import {
   ComposedChart,
   Legend,
   Line,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -265,43 +264,99 @@ export function PositionFillRateChart({ data }: { data: { name: string; fillRate
   )
 }
 
-/** Hiring vs Exit trend — a combined chart: hires and exits as side-by-side
- *  columns per year, with the net change (hires − exits) as a line over
- *  them. All three are headcounts, so they share one axis (no second
- *  y-scale); a zero line marks years where the bank shrank. See
- *  HrAnalyticsService.hiringExitTrend() for how the year range is derived.
+/** Hires/exits tooltip with the year's turnover % appended, so one tooltip
+ *  covers both panels of HiringExitTrendChart. */
+function TrendTooltip(props: {
+  turnoverColor: string
+  active?: boolean
+  label?: string | number
+  payload?: ReadonlyArray<{ payload?: { turnover: number | null } }>
+}) {
+  const point = props.payload?.[0]?.payload
+  const payload = [
+    ...((props.payload ?? []) as never[]),
+    { name: "Turnover", value: point?.turnover ?? "—", unit: point?.turnover != null ? "%" : "", color: props.turnoverColor },
+  ]
+  return <ChartTooltip active={props.active} label={props.label} payload={payload as never} />
+}
+
+/** Hiring vs Exit trend — hires and exits as side-by-side columns per
+ *  year, with the turnover rate (exits ÷ average headcount) as a line in a
+ *  second, shorter panel underneath. Counts and percentages are different
+ *  scales, so they get separate panels sharing the same years rather than
+ *  two y-axes on one chart; hovering a year highlights it in both, and the
+ *  tooltip lists all three values. See HrAnalyticsService.hiringExitTrend().
  *  Horizontally scrollable so many years of history stay readable. */
-export function HiringExitTrendChart({ data }: { data: { year: number; hires: number; exits: number }[] }) {
+export function HiringExitTrendChart({ data }: { data: { year: number; hires: number; exits: number; turnoverPercent?: number | null }[] }) {
   const { colors } = useChartPalette()
   if (data.length === 0) return EMPTY_STATE
-  const rows = data.map((d) => ({ ...d, net: d.hires - d.exits }))
-  const hasNegative = rows.some((r) => r.net < 0)
+  const rows = data.map((d) => ({ ...d, turnover: d.turnoverPercent ?? null }))
+  const width = Math.max(520, rows.length * 90)
+  // Same horizontal geometry in both panels so each year lines up.
+  const margin = { top: 8, right: 8, left: 0, bottom: 8 }
+  const turnoverColor = colors[SERIES.turnover]
+  const maxTurnover = Math.max(0, ...rows.map((r) => r.turnover ?? 0))
+  // Top of the % axis: a multiple of 4 (at least 4%) so 0 / middle / top
+  // are whole numbers.
+  const turnoverTop = Math.max(4, Math.ceil(maxTurnover / 4) * 4)
+
   return (
-    <ScrollableChart pointCount={rows.length} minWidthPerPoint={90} minWidth={520} height={340}>
-      <ComposedChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 8 }} barGap={2} barCategoryGap="28%">
-        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="year" tick={{ fontSize: 11 }} />
-        <YAxis tick={{ fontSize: 11 }} allowDecimals={false} width={36} />
-        <Tooltip content={<ChartTooltip />} cursor={{ fill: "var(--muted)" }} />
-        <Legend
-          wrapperStyle={{ fontSize: 11 }}
-          itemSorter={null}
-          formatter={(value) => <span className="text-muted-foreground">{value}</span>}
-        />
-        {hasNegative ? <ReferenceLine y={0} stroke="var(--border)" /> : null}
-        <Bar dataKey="hires" name="Hires" fill={colors[SERIES.hires]} radius={[4, 4, 0, 0]} maxBarSize={28} />
-        <Bar dataKey="exits" name="Exits" fill={colors[SERIES.exits]} radius={[4, 4, 0, 0]} maxBarSize={28} />
-        <Line
-          type="monotone"
-          dataKey="net"
-          name="Net change"
-          stroke={colors[SERIES.net]}
-          strokeWidth={2}
-          dot={{ r: 4, strokeWidth: 2, fill: colors[SERIES.net], stroke: "var(--card)" }}
-          activeDot={{ r: 6, strokeWidth: 2, fill: colors[SERIES.net], stroke: "var(--card)" }}
-        />
-      </ComposedChart>
-    </ScrollableChart>
+    <div className="overflow-x-auto">
+      <div style={{ minWidth: width }}>
+        <div style={{ height: 280 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={rows} margin={margin} barGap={2} barCategoryGap="28%" syncId="hiring-exit-trend">
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="year" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} allowDecimals={false} width={40} />
+              <Tooltip content={<TrendTooltip turnoverColor={turnoverColor} />} cursor={{ fill: "var(--muted)" }} />
+              <Legend
+                wrapperStyle={{ fontSize: 11 }}
+                itemSorter={null}
+                formatter={(value) => <span className="text-muted-foreground">{value}</span>}
+              />
+              <Bar dataKey="hires" name="Hires" fill={colors[SERIES.hires]} radius={[4, 4, 0, 0]} maxBarSize={28} />
+              <Bar dataKey="exits" name="Exits" fill={colors[SERIES.exits]} radius={[4, 4, 0, 0]} maxBarSize={28} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+        <p className="mt-3 flex items-center gap-1.5 pl-1 text-xs font-medium text-muted-foreground">
+          <span className="inline-block h-0.5 w-4 rounded-full" style={{ backgroundColor: turnoverColor }} />
+          Turnover rate (% of average headcount)
+        </p>
+        <div style={{ height: 150 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={rows} margin={margin} syncId="hiring-exit-trend">
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              {/* band scale = points sit at the centre of each year, under
+                  that year's columns in the panel above. */}
+              <XAxis dataKey="year" tick={{ fontSize: 11 }} scale="band" />
+              <YAxis
+                tick={{ fontSize: 11 }}
+                width={40}
+                domain={[0, turnoverTop]}
+                ticks={[0, turnoverTop / 2, turnoverTop]}
+                tickFormatter={(v: number) => `${v}%`}
+              />
+              {/* The top panel's tooltip already lists the turnover value;
+                  this one only draws the synced hover highlight. */}
+              <Tooltip content={() => null} cursor={{ fill: "var(--muted)" }} />
+              <Line
+                type="monotone"
+                dataKey="turnover"
+                name="Turnover"
+                unit="%"
+                stroke={turnoverColor}
+                strokeWidth={2}
+                connectNulls={false}
+                dot={{ r: 4, strokeWidth: 2, fill: turnoverColor, stroke: "var(--card)" }}
+                activeDot={{ r: 6, strokeWidth: 2, fill: turnoverColor, stroke: "var(--card)" }}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
   )
 }
 

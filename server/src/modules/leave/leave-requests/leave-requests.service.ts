@@ -275,7 +275,15 @@ export class LeaveRequestsService {
       )
     }
 
-    const steps = leaveType.approvalSteps
+    // Every request follows the same chain: the employee's line manager
+    // (from the organisational chart) first, then HR (an admin). When the
+    // chart has no manager above the employee — e.g. the top position —
+    // the request goes straight to HR.
+    const [{ lineManagerStep, hrStep }, lineManagerId] = await Promise.all([
+      this.ensureStandardSteps(dto.leaveTypeId),
+      this.resolveLineManagerId(dto.employeeId),
+    ])
+    const steps = lineManagerId ? [lineManagerStep, hrStep] : [hrStep]
     const firstStep = steps[0]
 
     const request = await this.prisma.$transaction(async (tx) => {
@@ -356,13 +364,15 @@ export class LeaveRequestsService {
         start_date: startDateStr,
         end_date: endDateStr,
         days: populated.numberOfDays,
-        approver_name: firstStep ? "your approving manager" : "N/A — auto-approved",
+        approver_name: lineManagerId ? "your line manager" : "HR",
         leave_url: buildClientUrl("/staff/leave"),
       },
     })
 
-    if (firstStep?.role === "LINE_MANAGER") {
-      const managerId = await this.resolveLineManagerId(dto.employeeId)
+    if (firstStep.role === "HR") {
+      await this.notifyAdminsAwaitingHr(populated)
+    } else {
+      const managerId = lineManagerId
       if (managerId) {
         await this.notificationsService.create({
           recipientEmployeeId: managerId,
@@ -414,10 +424,10 @@ export class LeaveRequestsService {
       throw new BadRequestException("This request has no matching approval step on record.")
     }
 
-    // Permission check, the approver's name (for the email) and the
-    // approval chain are independent reads — run them together, before the
-    // transaction, so the transaction only holds the writes.
-    const [, approver, steps] = await Promise.all([
+    // Permission check and the approver's name (for the email) are
+    // independent reads — run them together, before the transaction, so the
+    // transaction only holds the writes.
+    const [, approver] = await Promise.all([
       this.assertCanDecideStep(currentApproval.role, request.employeeId, dto.actingEmployeeId),
       dto.actingEmployeeId
         ? this.prisma.employee.findUnique({
@@ -425,15 +435,16 @@ export class LeaveRequestsService {
             select: { firstName: true, lastName: true },
           })
         : Promise.resolve(null),
-      this.prisma.leaveApprovalStep.findMany({
-        where: { leaveTypeId: request.leaveTypeId },
-        orderBy: { order: "asc" },
-      }),
     ])
 
     const year = request.startDate.getUTCFullYear()
+    // The next step is the request's own next approval row (fixed when it
+    // was submitted: line manager → HR), not the leave type's current
+    // settings, so a request always finishes the chain it started with.
     const nextStep =
-      dto.decision === "REJECTED" ? undefined : steps.find((step) => step.order > request.currentStepOrder!)
+      dto.decision === "REJECTED"
+        ? undefined
+        : [...request.approvals].sort((a, b) => a.order - b.order).find((approval) => approval.order > request.currentStepOrder!)
 
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.leaveApproval.update({
@@ -481,9 +492,93 @@ export class LeaveRequestsService {
     if (dto.decision === "REJECTED" || !nextStep) {
       const approved = dto.decision !== "REJECTED"
       await this.notifyDecision(request, approved, approver, dto.comment)
+    } else if (nextStep.role === "HR") {
+      // Line manager approved — the request now goes to HR.
+      await this.notifyAdminsAwaitingHr(request, approver)
+      try {
+        await this.notificationsService.create({
+          recipientEmployeeId: request.employeeId,
+          type: NotificationType.LEAVE_SUBMITTED,
+          title: "Leave request approved by your line manager",
+          message: `Your ${request.leaveType.name} request was approved by your line manager and is now with HR for final approval.`,
+          relatedLeaveRequestId: request.id,
+          actionUrl: "/staff/leave",
+        })
+      } catch {
+        // Best-effort; the decision itself is already saved.
+      }
     }
 
     return updated
+  }
+
+  /** Tells every admin that a request is waiting at the HR step: an in-app
+   *  notification plus the "approval needed" email. Best-effort. */
+  private async notifyAdminsAwaitingHr(
+    request: Awaited<ReturnType<LeaveRequestsService["findOne"]>>,
+    lineManager: { firstName: string; lastName: string } | null = null
+  ) {
+    const employeeName = `${request.employee.firstName} ${request.employee.lastName}`
+    try {
+      await this.notificationsService.createForAllAdmins({
+        type: NotificationType.APPROVAL_NEEDED,
+        title: "Leave request awaiting HR approval",
+        message: lineManager
+          ? `${employeeName}'s ${request.leaveType.name} request (${request.numberOfDays} day(s)) was approved by ${lineManager.firstName} ${lineManager.lastName} and needs HR approval.`
+          : `${employeeName}'s ${request.leaveType.name} request (${request.numberOfDays} day(s)) needs HR approval.`,
+        relatedLeaveRequestId: request.id,
+        actionUrl: "/admin/leave/approvals",
+      })
+    } catch {
+      // Best-effort.
+    }
+
+    const admins = await this.prisma.employee.findMany({
+      where: { isAdmin: true, isActive: true, employeeNumber: { not: request.employeeId } },
+      select: { employeeNumber: true, email: true },
+    })
+    for (const admin of admins) {
+      if (!admin.email) continue
+      await this.safeSendEmail({
+        templateKey: "leave_approval_needed",
+        recipientEmail: admin.email,
+        recipientEmployeeId: admin.employeeNumber,
+        relatedModule: "leave",
+        relatedEntityId: request.id,
+        variables: {
+          employee_name: employeeName,
+          leave_type: request.leaveType.name,
+          start_date: request.startDate.toISOString().slice(0, 10),
+          end_date: request.endDate.toISOString().slice(0, 10),
+          days: request.numberOfDays,
+          approval_url: buildClientUrl("/admin/leave/approvals"),
+        },
+      })
+    }
+  }
+
+  /**
+   * The approval chain every leave type uses: one LINE_MANAGER step
+   * followed by one HR step. Creates whichever is missing (older leave
+   * types may have only one, or none), never deletes, so requests already
+   * pointing at existing steps are unaffected.
+   */
+  private async ensureStandardSteps(leaveTypeId: string) {
+    const existing = await this.prisma.leaveApprovalStep.findMany({ where: { leaveTypeId }, orderBy: { order: "asc" } })
+    const maxOrder = () => Math.max(0, ...existing.map((step) => step.order))
+
+    let lineManagerStep = existing.find((step) => step.role === "LINE_MANAGER")
+    if (!lineManagerStep) {
+      const minOrder = existing.length > 0 ? Math.min(...existing.map((step) => step.order)) : 2
+      lineManagerStep = await this.prisma.leaveApprovalStep.create({ data: { leaveTypeId, order: minOrder - 1, role: "LINE_MANAGER" } })
+      existing.unshift(lineManagerStep)
+    }
+    const lineManagerOrder = lineManagerStep.order
+    let hrStep = existing.find((step) => step.role === "HR" && step.order > lineManagerOrder)
+    if (!hrStep) {
+      hrStep = await this.prisma.leaveApprovalStep.create({ data: { leaveTypeId, order: maxOrder() + 1, role: "HR" } })
+    }
+    return { lineManagerStep, hrStep }
   }
 
   /** Best-effort: a failed notification never undoes a saved decision. */
@@ -718,13 +813,25 @@ export class LeaveRequestsService {
       include: { reportingManagerOverride: true, position: true },
     })
     if (!employee) return null
-    if (employee.reportingManagerOverride) return employee.reportingManagerOverride.employeeNumber
-    if (!employee.position?.reportsToPositionId) return null
+    const override = employee.reportingManagerOverride
+    if (override && override.isActive && override.employeeNumber !== employeeId) return override.employeeNumber
 
-    const holder = await this.prisma.employee.findFirst({
-      where: { positionId: employee.position.reportsToPositionId, isActive: true },
-    })
-    return holder?.employeeNumber ?? null
+    // Walk up the organisational chart: the holder of the position this one
+    // reports to; if that position is vacant, the next one up, and so on.
+    // Capped and cycle-checked so a misconfigured chart can't loop forever.
+    let positionId = employee.position?.reportsToPositionId ?? null
+    const visited = new Set<string>()
+    while (positionId && !visited.has(positionId) && visited.size < 20) {
+      visited.add(positionId)
+      const holder = await this.prisma.employee.findFirst({
+        where: { positionId, isActive: true, employeeNumber: { not: employeeId } },
+        select: { employeeNumber: true },
+      })
+      if (holder) return holder.employeeNumber
+      const position = await this.prisma.position.findUnique({ where: { id: positionId }, select: { reportsToPositionId: true } })
+      positionId = position?.reportsToPositionId ?? null
+    }
+    return null
   }
 
   /**

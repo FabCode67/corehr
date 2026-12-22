@@ -36,7 +36,8 @@ export interface EmployeeBand {
 export interface EmployeeChild {
   id: string
   fullName: string
-  dateOfBirth: string
+  /** No longer collected; only set on children recorded earlier. */
+  dateOfBirth: string | null
   gender: Gender
 }
 

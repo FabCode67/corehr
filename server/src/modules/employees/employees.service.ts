@@ -44,7 +44,7 @@ const FAR_FUTURE_CONTRACT_END_DATE = new Date(Date.UTC(9999, 11, 31))
 
 const EMPLOYEE_DETAIL_INCLUDE = {
   ...EMPLOYEE_LIST_INCLUDE,
-  children: { orderBy: { dateOfBirth: "asc" } },
+  children: { orderBy: { createdAt: "asc" } },
   education: { orderBy: { startDate: "desc" } },
 } as const
 
@@ -71,7 +71,7 @@ const FAMILY_TREE_SELECT = {
   partnerPhone: true,
   partnerDateOfBirth: true,
   position: { select: { title: true, department: { select: { name: true } } } },
-  children: { orderBy: { dateOfBirth: "asc" } },
+  children: { orderBy: { createdAt: "asc" } },
   familyMembers: { orderBy: { createdAt: "asc" } },
 } as const
 

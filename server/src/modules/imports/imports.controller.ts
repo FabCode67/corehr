@@ -39,8 +39,8 @@ export class ImportsController {
   }
 
   @Get("jobs/:id")
-  getJob(@Param("id") id: string) {
-    return this.importsService.getJob(id)
+  getJob(@Param("id") id: string, @Query("summary") summary?: string) {
+    return this.importsService.getJob(id, { summary: summary === "true" })
   }
 
   @Post("jobs/:id/commit")

@@ -160,6 +160,8 @@ export interface HiringExitTrendRow {
   year: number
   hires: number
   exits: number
+  /** Exits ÷ average headcount × 100; null when nobody was employed. */
+  turnoverPercent?: number | null
 }
 
 export interface LeaveSummary {

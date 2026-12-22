@@ -579,8 +579,17 @@ export class HrAnalyticsService {
     const dimensionWhere = buildEmployeeDimensionWhere(filters)
     const employees = await this.prisma.employee.findMany({
       where: dimensionWhere,
-      select: { employmentStartDate: true, exitDate: true },
+      select: { employmentStartDate: true, exitDate: true, employmentStatus: true },
     })
+
+    // Headcount at an instant — same rule as attritionRate()'s rosterAt():
+    // started on/before it (or no start date) and not exited before it.
+    const rosterAt = (at: Date) =>
+      employees.filter(
+        (e) =>
+          (!e.employmentStartDate || e.employmentStartDate <= at) &&
+          ((e.employmentStatus === "ACTIVE" && !e.exitDate) || (e.exitDate !== null && e.exitDate >= at))
+      ).length
 
     const currentYear = new Date().getUTCFullYear()
     let trendYears: number[]
@@ -595,11 +604,19 @@ export class HrAnalyticsService {
       trendYears = Array.from({ length: currentYear - startYear + 1 }, (_, i) => startYear + i)
     }
 
-    return trendYears.map((year) => ({
-      year,
-      hires: employees.filter((e) => e.employmentStartDate?.getUTCFullYear() === year).length,
-      exits: employees.filter((e) => e.exitDate?.getUTCFullYear() === year).length,
-    }))
+    return trendYears.map((year) => {
+      const exits = employees.filter((e) => e.exitDate?.getUTCFullYear() === year).length
+      // Turnover % = exits in the year / average of the headcount on 1 Jan
+      // and 31 Dec × 100 — the same formula as the Attrition Rate KPI, so
+      // the latest point matches that card. null when nobody was employed.
+      const averageHeadcount = (rosterAt(new Date(Date.UTC(year, 0, 1))) + rosterAt(new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999)))) / 2
+      return {
+        year,
+        hires: employees.filter((e) => e.employmentStartDate?.getUTCFullYear() === year).length,
+        exits,
+        turnoverPercent: averageHeadcount > 0 ? round2((exits / averageHeadcount) * 100) : null,
+      }
+    })
   }
 
   /** Employee Demographics — age histogram, gender, contract type.

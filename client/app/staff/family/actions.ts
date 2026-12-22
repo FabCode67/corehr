@@ -33,7 +33,6 @@ export async function updatePartner(
       body: JSON.stringify({
         partnerName: trimmedOrUndefined(formData.get("partnerName")),
         partnerPhone: trimmedOrUndefined(formData.get("partnerPhone")),
-        partnerDateOfBirth: trimmedOrUndefined(formData.get("partnerDateOfBirth")),
       }),
     })
   } catch (error) {
@@ -50,17 +49,16 @@ export async function addChild(
   formData: FormData
 ): Promise<ActionState> {
   const fullName = trimmedOrUndefined(formData.get("fullName"))
-  const dateOfBirth = trimmedOrUndefined(formData.get("dateOfBirth"))
   const gender = trimmedOrUndefined(formData.get("gender"))
 
-  if (!fullName || !dateOfBirth || !gender) {
-    return { error: "Child's name, date of birth, and gender are required." }
+  if (!fullName || !gender) {
+    return { error: "Child's name and gender are required." }
   }
 
   try {
     await apiFetch(`/employees/${id}/children`, {
       method: "POST",
-      body: JSON.stringify({ fullName, dateOfBirth, gender }),
+      body: JSON.stringify({ fullName, gender }),
     })
   } catch (error) {
     return { error: error instanceof ApiError ? error.message : "Failed to add child." }

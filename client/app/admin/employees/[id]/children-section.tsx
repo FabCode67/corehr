@@ -42,9 +42,6 @@ export function ChildrenSection({ children, addAction, onRemove }: ChildrenSecti
               <span className="flex items-center gap-2">
                 <span className="font-medium text-foreground">{child.fullName}</span>
                 <Badge variant="outline">{child.gender === "MALE" ? "Male" : "Female"}</Badge>
-                <span className="text-xs text-muted-foreground">
-                  {child.dateOfBirth.slice(0, 10)}
-                </span>
               </span>
               <form action={() => onRemove(child.id)}>
                 <button type="submit" className="text-xs font-medium text-destructive hover:underline">
@@ -65,12 +62,6 @@ export function ChildrenSection({ children, addAction, onRemove }: ChildrenSecti
             Full name
           </label>
           <Input id="child-fullName" name="fullName" className="w-48" required />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="child-dateOfBirth" className="text-xs text-muted-foreground">
-            Date of birth
-          </label>
-          <Input id="child-dateOfBirth" name="dateOfBirth" type="date" className="w-40" required />
         </div>
         <div className="flex w-32 flex-col gap-1">
           <label htmlFor="child-gender" className="text-xs text-muted-foreground">

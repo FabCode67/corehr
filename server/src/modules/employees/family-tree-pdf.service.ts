@@ -86,7 +86,7 @@ export class FamilyTreePdfService {
     return `${spouse.name} — ${parts.join(" · ")}`
   }
 
-  private childLine(child: { fullName: string; gender: string; dateOfBirth: Date | string }): string {
+  private childLine(child: { fullName: string; gender: string; dateOfBirth: Date | string | null }): string {
     const parts = ["Child", this.formatLabel(child.gender)]
     const age = this.ageOf(child.dateOfBirth)
     if (age !== null) parts.push(`${age} yrs`)

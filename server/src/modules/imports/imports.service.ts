@@ -10,6 +10,23 @@ import { ALLOWED_IMPORT_MIME_TYPES, MAX_IMPORT_FILE_SIZE_BYTES, SpreadsheetParse
 
 const ROW_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 20_000 }
 
+/** Rows of each status sent back with a preview. The preview table shows
+ *  at most 200 rows per tab, and returning every row of a large file made
+ *  the response many megabytes — slow to send and heavy for the browser.
+ *  Counts always cover the whole file, and every row is still stored on
+ *  the job and imported. */
+const PREVIEW_ROWS_PER_STATUS = 200
+
+function samplePreviewRows(rows: ImportRowResult[]): ImportRowResult[] {
+  const taken = new Map<string, number>()
+  return rows.filter((row) => {
+    const n = taken.get(row.status) ?? 0
+    if (n >= PREVIEW_ROWS_PER_STATUS) return false
+    taken.set(row.status, n + 1)
+    return true
+  })
+}
+
 export interface UploadedFileLike {
   originalname: string
   mimetype: string
@@ -121,7 +138,16 @@ export class ImportsService {
       },
     })
 
-    return { jobId: job.id, module: moduleKey, label: config.label, totalRows: rows.length, counts, rows }
+    const sample = samplePreviewRows(rows)
+    return {
+      jobId: job.id,
+      module: moduleKey,
+      label: config.label,
+      totalRows: rows.length,
+      counts,
+      rows: sample,
+      rowsTruncated: sample.length < rows.length,
+    }
   }
 
   private summarizeCounts(rows: ImportRowResult[]) {
@@ -162,7 +188,7 @@ export class ImportsService {
     // Reuse getJob()'s shape (adds label/referenceKeyLabel from config) so
     // this response matches what polling via GET /imports/jobs/:id
     // returns — same ImportJobDetail shape throughout the flow.
-    return this.getJob(jobId)
+    return this.getJob(jobId, { summary: true })
   }
 
   /** The actual row-by-row processing, run by ImportQueueProcessor — split
@@ -308,7 +334,11 @@ export class ImportsService {
     return { items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) }
   }
 
-  async getJob(jobId: string) {
+  /** summary: leave out parsedRows and rowResults — the progress poll only
+   *  needs the status and counts, and for a large file those two fields are
+   *  many megabytes, re-sent every 1.5 seconds. */
+  async getJob(jobId: string, options: { summary?: boolean } = {}) {
+    const full = !options.summary
     const job = await this.prisma.importJob.findUnique({
       where: { id: jobId },
       select: {
@@ -325,8 +355,8 @@ export class ImportsService {
         createdAt: true,
         startedAt: true,
         completedAt: true,
-        parsedRows: true,
-        rowResults: true,
+        parsedRows: full,
+        rowResults: full,
         importedBy: { select: { employeeNumber: true, firstName: true, lastName: true } },
       },
     })

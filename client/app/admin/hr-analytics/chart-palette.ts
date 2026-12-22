@@ -25,6 +25,7 @@ export const SERIES = {
   hires: 2, // teal
   exits: 1, // orange
   net: 0, // blue
+  turnover: 0, // blue — the turnover % line under Hiring vs Exit
 } as const
 
 function readIsDark() {
